@@ -794,29 +794,37 @@ local function equipBestGear(data)
 	end
 end
 
+local function resolvePendingSmith(data)
+	if not ENABLE_AUTO_REFORGE or type(data.smithPending) ~= "table" or type(data.gear) ~= "table" then
+		return
+	end
+	local sp = data.smithPending
+	local g = sp.id and data.gear[sp.id]
+	if not g then
+		return
+	end
+	local newQ = Equip.Quality({ t = g.t, r = g.r, l = g.l, s = sp.s })
+	local oldQ = Equip.Quality(g)
+	if newQ > oldQ then
+		local tk = safeInvoke(GearFunc, "take")
+		if type(tk) == "table" and tk.ok then
+			g.s = sp.s
+			data.smithPending = nil
+		end
+	else
+		local kp = safeInvoke(GearFunc, "keep")
+		if type(kp) == "table" and kp.ok then
+			data.smithPending = nil
+		end
+	end
+end
+
 local function reforgeTeamGear(data)
 	if not ENABLE_AUTO_REFORGE or type(data.gear) ~= "table" or type(data.team) ~= "table" then
 		return
 	end
 
-	-- Resolve any stuck manual reforge pending first
-	if type(data.smithPending) == "table" and data.smithPending.id and data.gear[data.smithPending.id] then
-		local g = data.gear[data.smithPending.id]
-		local newQ = Equip.Quality({ t = g.t, r = g.r, l = g.l, s = data.smithPending.s })
-		local oldQ = Equip.Quality(g)
-		if newQ > oldQ then
-			local tk = safeInvoke(GearFunc, "take")
-			if type(tk) == "table" and tk.ok then
-				g.s = data.smithPending.s
-				data.smithPending = nil
-			end
-		else
-			local kp = safeInvoke(GearFunc, "keep")
-			if type(kp) == "table" and kp.ok then
-				data.smithPending = nil
-			end
-		end
-	end
+	resolvePendingSmith(data)
 
 	local targetGrade = Equip.GradeById(REFORGE_TARGET_TIER)
 	if not targetGrade then
@@ -1455,10 +1463,15 @@ while not unloaded do
 
 	local elapsed = 0
 	while not unloaded and elapsed < LOOP_INTERVAL do
-		if enabled and ENABLE_AUTO_CREST then
+		if enabled then
 			local d = UI and UI.Data and UI.Data()
-			if type(d) == "table" and type(d.crestPending) == "table" then
-				pcall(resolvePendingCrest, d)
+			if type(d) == "table" then
+				if ENABLE_AUTO_CREST and type(d.crestPending) == "table" then
+					pcall(resolvePendingCrest, d)
+				end
+				if ENABLE_AUTO_REFORGE and type(d.smithPending) == "table" then
+					pcall(resolvePendingSmith, d)
+				end
 			end
 		end
 		task.wait(0.5)
