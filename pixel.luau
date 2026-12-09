@@ -810,11 +810,17 @@ local function resolvePendingSmith(data)
 		if type(tk) == "table" and tk.ok then
 			g.s = sp.s
 			data.smithPending = nil
+			pcall(function()
+				require(Client:WaitForChild("BlacksmithUI")).Refresh()
+			end)
 		end
 	else
 		local kp = safeInvoke(GearFunc, "keep")
 		if type(kp) == "table" and kp.ok then
 			data.smithPending = nil
+			pcall(function()
+				require(Client:WaitForChild("BlacksmithUI")).Refresh()
+			end)
 		end
 	end
 end
