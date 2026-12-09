@@ -839,20 +839,13 @@ local function reforgeTeamGear(data)
 
 	local gearSlots = Meta.GearSlots or 2
 	for _, charKey in ipairs(data.team) do
+		local eq = type(data.equip) == "table" and data.equip[charKey] or nil
 		for s = 1, gearSlots do
 			if not enabled or unloaded then
 				return
 			end
-			-- Find gear worn in (charKey, s)
-			local wornId, wornG = nil, nil
-			for id, g in pairs(data.gear) do
-				local w, sl = Meta.Wearer(data, id)
-				if w == charKey and sl == s then
-					wornId = id
-					wornG = g
-					break
-				end
-			end
+			local wornId = eq and eq[s] or nil
+			local wornG = wornId and data.gear[wornId] or nil
 
 			if wornId and wornG and (wornG.r or 1) >= 4 and Equip.Is(wornG) then
 				local curGrade = Equip.Grade(wornG)
@@ -865,6 +858,7 @@ local function reforgeTeamGear(data)
 						local res = safeInvoke(GearFunc, "autoreforge", { wornId, REFORGE_TARGET_TIER })
 						local extra = type(res) == "table" and res.ok and res.extra or nil
 						if not extra then
+							warn("[AutoReforge] failed:", wornId, type(res) == "table" and res.msg or res)
 							break
 						end
 						data.ore = math.max(0, (tonumber(data.ore) or 0) - (extra.ore or oreCost))
