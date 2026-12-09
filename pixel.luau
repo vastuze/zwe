@@ -221,10 +221,13 @@ local AUTO_FUSE_PETS = cfg("AUTO_FUSE_PETS", true)
 local ENABLE_EQUIP_BEST_PET = cfg("ENABLE_EQUIP_BEST_PET", true)
 local ENABLE_EQUIP_BEST_GEAR = cfg("ENABLE_EQUIP_BEST_GEAR", true)
 local AUTO_UPGRADE_EQUIPPED_GEAR = cfg("AUTO_UPGRADE_EQUIPPED_GEAR", true)
+local ENABLE_AUTO_REFORGE = cfg("ENABLE_AUTO_REFORGE", true) -- Tự dùng Ore để Reforge đồ Legendary+ đang mặc trên team lên hạng S (hoặc X)
+local REFORGE_TARGET_TIER = cfg("REFORGE_TARGET_TIER", "S") -- "S" | "X"
 local ENABLE_AUTO_CREST = cfg("ENABLE_AUTO_CREST", true)
 local CREST_MIN_RARITY = cfg("CREST_MIN_RARITY", 3) -- 3 = Legendary, 4 = Mythic, 5 = Secret
 local AUTO_SALVAGE_GEAR = cfg("AUTO_SALVAGE_GEAR", true)
 local KEEP_MIN_GEAR_RARITY = cfg("KEEP_MIN_GEAR_RARITY", 3) -- 1=Common, 2=Rare, 3=Epic, 4=Legendary
+local KEEP_MIN_GEAR_GRADE = cfg("KEEP_MIN_GEAR_GRADE", nil) -- nil = chỉ lọc theo rarity; "S" = chỉ giữ hạng S / X (salvage A, B, C, D)
 local GEAR_FULL_SALVAGE_EPICS = cfg("GEAR_FULL_SALVAGE_EPICS", 50)
 local AUTO_SELL_JUNK_PETS = cfg("AUTO_SELL_JUNK_PETS", true)
 local SELL_MAX_RARITY = cfg("SELL_MAX_RARITY", 3)
@@ -699,8 +702,8 @@ end
 local function gearScore(g)
 	local def = Equip.Def(g.t)
 	local tier = def and Equip.Maps[def.map] and Equip.Maps[def.map].tier or 0
-	local quality = def and Equip.Quality(g) or 0
-	return (g.r or 1) * 1000000 + tier * 10000 + (g.l or 0) * 100 + quality
+	local quality = math.floor((def and Equip.Quality(g) or 0) * 100 + 0.5)
+	return (g.r or 1) * 1000000 + tier * 10000 + quality * 100 + (g.l or 0) * 10
 end
 
 local function equipBestGear(data)
@@ -791,6 +794,80 @@ local function equipBestGear(data)
 	end
 end
 
+local function reforgeTeamGear(data)
+	if not ENABLE_AUTO_REFORGE or type(data.gear) ~= "table" or type(data.team) ~= "table" then
+		return
+	end
+
+	-- Resolve any stuck manual reforge pending first
+	if type(data.smithPending) == "table" and data.smithPending.id and data.gear[data.smithPending.id] then
+		local g = data.gear[data.smithPending.id]
+		local newQ = Equip.Quality({ t = g.t, r = g.r, l = g.l, s = data.smithPending.s })
+		local oldQ = Equip.Quality(g)
+		if newQ > oldQ then
+			local tk = safeInvoke(GearFunc, "take")
+			if type(tk) == "table" and tk.ok then
+				g.s = data.smithPending.s
+				data.smithPending = nil
+			end
+		else
+			local kp = safeInvoke(GearFunc, "keep")
+			if type(kp) == "table" and kp.ok then
+				data.smithPending = nil
+			end
+		end
+	end
+
+	local targetGrade = Equip.GradeById(REFORGE_TARGET_TIER)
+	if not targetGrade then
+		return
+	end
+
+	local gearSlots = Meta.GearSlots or 2
+	for _, charKey in ipairs(data.team) do
+		for s = 1, gearSlots do
+			if not enabled or unloaded then
+				return
+			end
+			-- Find gear worn in (charKey, s)
+			local wornId, wornG = nil, nil
+			for id, g in pairs(data.gear) do
+				local w, sl = Meta.Wearer(data, id)
+				if w == charKey and sl == s then
+					wornId = id
+					wornG = g
+					break
+				end
+			end
+
+			if wornId and wornG and (wornG.r or 1) >= 4 and Equip.Is(wornG) then
+				local curGrade = Equip.Grade(wornG)
+				if not (curGrade and (curGrade.x or Equip.GradeReached(curGrade, targetGrade))) then
+					while enabled and not unloaded do
+						local oreCost = Meta.ReforgeCostOf(wornG).ore or 0
+						if (tonumber(data.ore) or 0) < oreCost then
+							return
+						end
+						local res = safeInvoke(GearFunc, "autoreforge", { wornId, REFORGE_TARGET_TIER })
+						local extra = type(res) == "table" and res.ok and res.extra or nil
+						if not extra then
+							break
+						end
+						data.ore = math.max(0, (tonumber(data.ore) or 0) - (extra.ore or oreCost))
+						if (extra.better or extra.hit) and extra.s then
+							wornG.s = extra.s
+						end
+						if extra.hit or extra.out then
+							break
+						end
+						task.wait(0.25)
+					end
+				end
+			end
+		end
+	end
+end
+
 local function salvageWeakGear(data)
 	if not AUTO_SALVAGE_GEAR or type(data.gear) ~= "table" then
 		return
@@ -800,12 +877,25 @@ local function salvageWeakGear(data)
 	local remainingEpics = {}
 	local totalCount = 0
 
+	local GRADE_RANK = { D = 1, C = 2, B = 3, A = 4, S = 5, X = 6 }
+	local minGradeRank = KEEP_MIN_GEAR_GRADE and GRADE_RANK[string.upper(tostring(KEEP_MIN_GEAR_GRADE))] or nil
+
 	for id, g in pairs(data.gear) do
 		totalCount += 1
 		local wearer = Meta.Wearer(data, id)
 		if not wearer and not g.lk then
 			local r = g.r or 1
-			if r < KEEP_MIN_GEAR_RARITY then
+			local dropByRarity = r < KEEP_MIN_GEAR_RARITY
+			local dropByGrade = false
+			if minGradeRank and r < 5 then
+				local grade = Equip.Grade(g) or Equip.Grades[#Equip.Grades]
+				local gRank = grade and GRADE_RANK[grade.id] or 1
+				if gRank < minGradeRank then
+					dropByGrade = true
+				end
+			end
+
+			if dropByRarity or dropByGrade then
 				table.insert(toSalvage, id)
 			elseif r == 3 then
 				table.insert(remainingEpics, { id = id, score = gearScore(g) })
@@ -1345,6 +1435,9 @@ while not unloaded do
 		end
 		if ENABLE_EQUIP_BEST_GEAR then
 			pcall(equipBestGear, data)
+		end
+		if ENABLE_AUTO_REFORGE then
+			pcall(reforgeTeamGear, data)
 		end
 		if AUTO_SALVAGE_GEAR then
 			pcall(salvageWeakGear, data)
