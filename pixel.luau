@@ -179,6 +179,7 @@ local LOOP_INTERVAL = cfg("LOOP_INTERVAL", 2)
 local ENABLE_AUTO_INF = cfg("ENABLE_AUTO_INF", true)
 local ENABLE_AUTO_STORY = cfg("ENABLE_AUTO_STORY", true)
 local ENABLE_AUTO_RAID = cfg("ENABLE_AUTO_RAID", true)
+local RAID_DIFFICULTY: any = cfg("RAID_DIFFICULTY", "auto") -- "auto" | 1 (Normal) | 2 (Nightmare) | 3 (Abyss)
 local MIN_PLAYER_LEVEL_FOR_RAID = cfg("MIN_PLAYER_LEVEL_FOR_RAID", 25)
 local RAID_POWER_MULT = cfg("RAID_POWER_MULT", 1.0)
 local STORY_AUTO_MODE: any = cfg("STORY_AUTO_MODE", true) -- true | "repeat"
@@ -1180,15 +1181,28 @@ while not unloaded do
 			end)
 			task.wait(0.5)
 		end
-		-- Check if Player Level & TeamPower are strong enough for Raid (Diff 3 -> 2 -> 1)
+		-- Check if Player Level & TeamPower are strong enough for Raid (or forced RAID_DIFFICULTY)
 		local bestRaidDiff = nil
 		if ENABLE_AUTO_RAID and (data.level or 1) >= MIN_PLAYER_LEVEL_FOR_RAID then
 			local teamPower = Meta.TeamPower(data)
-			for diff = #Raid.Diffs, 1, -1 do
-				local d = Raid.Diffs[diff]
-				if d and d.rec and teamPower >= (d.rec * RAID_POWER_MULT) then
-					bestRaidDiff = diff
-					break
+			local forcedDiff = tonumber(RAID_DIFFICULTY)
+			if not forcedDiff and type(RAID_DIFFICULTY) == "string" then
+				local map = { normal = 1, nightmare = 2, abyss = 3 }
+				forcedDiff = map[string.lower(RAID_DIFFICULTY)]
+			end
+
+			if forcedDiff and Raid.Diffs[forcedDiff] then
+				local d = Raid.Diffs[forcedDiff]
+				if d.rec and teamPower >= (d.rec * RAID_POWER_MULT) then
+					bestRaidDiff = forcedDiff
+				end
+			else
+				for diff = #Raid.Diffs, 1, -1 do
+					local d = Raid.Diffs[diff]
+					if d and d.rec and teamPower >= (d.rec * RAID_POWER_MULT) then
+						bestRaidDiff = diff
+						break
+					end
 				end
 			end
 		end
