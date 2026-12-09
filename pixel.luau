@@ -1445,7 +1445,10 @@ while not unloaded do
 			pcall(equipBestGear, data)
 		end
 		if ENABLE_AUTO_REFORGE then
-			pcall(reforgeTeamGear, data)
+			local ok, err = pcall(reforgeTeamGear, data)
+			if not ok then
+				warn("[AutoReforge ERROR]", err)
+			end
 		end
 		if AUTO_SALVAGE_GEAR then
 			pcall(salvageWeakGear, data)
