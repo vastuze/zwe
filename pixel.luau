@@ -26,15 +26,17 @@ end
 local gui = Instance.new("ScreenGui")
 gui.Name = "AutoGemsControlUI"
 gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
 gui.DisplayOrder = 999
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.fromOffset(190, 40)
-frame.Position = UDim2.new(0.5, -95, 0, 65)
+frame.Size = UDim2.fromOffset(210, 44)
+frame.Position = UDim2.new(0.5, -105, 0, 56)
 frame.BackgroundColor3 = Color3.fromRGB(22, 24, 34)
 frame.BorderSizePixel = 0
+frame.Active = true
 frame.Parent = gui
 
 local corner = Instance.new("UICorner")
@@ -42,11 +44,12 @@ corner.CornerRadius = UDim.new(0, 8)
 corner.Parent = frame
 
 local toggleBtn = Instance.new("TextButton")
-toggleBtn.Size = UDim2.fromOffset(105, 30)
+toggleBtn.Size = UDim2.fromOffset(115, 34)
 toggleBtn.Position = UDim2.fromOffset(5, 5)
 toggleBtn.Font = Enum.Font.GothamBold
-toggleBtn.TextSize = 13
+toggleBtn.TextSize = 14
 toggleBtn.TextColor3 = Color3.new(1, 1, 1)
+toggleBtn.Active = true
 toggleBtn.Parent = frame
 
 local toggleCorner = Instance.new("UICorner")
@@ -54,13 +57,14 @@ toggleCorner.CornerRadius = UDim.new(0, 6)
 toggleCorner.Parent = toggleBtn
 
 local unloadBtn = Instance.new("TextButton")
-unloadBtn.Size = UDim2.fromOffset(70, 30)
-unloadBtn.Position = UDim2.fromOffset(115, 5)
+unloadBtn.Size = UDim2.fromOffset(80, 34)
+unloadBtn.Position = UDim2.fromOffset(125, 5)
 unloadBtn.BackgroundColor3 = Color3.fromRGB(185, 55, 65)
 unloadBtn.Font = Enum.Font.GothamBold
-unloadBtn.TextSize = 13
+unloadBtn.TextSize = 14
 unloadBtn.TextColor3 = Color3.new(1, 1, 1)
 unloadBtn.Text = "UNLOAD"
+unloadBtn.Active = true
 unloadBtn.Parent = frame
 
 local unloadCorner = Instance.new("UICorner")
@@ -99,12 +103,34 @@ local function unload()
 	end
 end
 
-table.insert(connections, toggleBtn.MouseButton1Click:Connect(function()
+-- Drag support (PC & Mobile touch)
+local dragging = false
+local dragStart, startPos
+table.insert(connections, frame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = frame.Position
+	end
+end))
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end))
+table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end))
+
+table.insert(connections, toggleBtn.Activated:Connect(function()
 	enabled = not enabled
 	refreshUI()
 end))
 
-table.insert(connections, unloadBtn.MouseButton1Click:Connect(unload))
+table.insert(connections, unloadBtn.Activated:Connect(unload))
 
 table.insert(connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if not gameProcessed and input.KeyCode == TOGGLE_KEY then
@@ -133,15 +159,30 @@ StoryUI = require(Client:WaitForChild("StoryUI"))
 local RaidUI = require(Client:WaitForChild("RaidUI"))
 UI = require(Client:WaitForChild("UI"))
 
+-- External config override (_G.AutoConfig or getgenv().AutoConfig)
+local userCfg = {}
+pcall(function()
+	local env = (typeof(getgenv) == "function" and getgenv()) or _G
+	if type(env.AutoConfig) == "table" then
+		userCfg = env.AutoConfig
+	end
+end)
+local function cfg(key: string, default: any): any
+	if userCfg[key] ~= nil then
+		return userCfg[key]
+	end
+	return default
+end
+
 -- Config toggles
-local LOOP_INTERVAL = 2
-local ENABLE_AUTO_INF = true
-local ENABLE_AUTO_STORY = true -- Story trước, chết quá MAX_STORY_LOSSES lần -> đi INF_RUNS_AFTER_LOSS lượt Infinite rồi quay lại Story!
-local ENABLE_AUTO_RAID = true -- Đủ Player Level + Power theo Raid.Diffs[diff].rec -> tự chuyển sang farm Raid
-local MIN_PLAYER_LEVEL_FOR_RAID = 25 -- Level tài khoản tối thiểu (data.level) mới bắt đầu đi Raid
-local RAID_POWER_MULT = 1.0 -- Hệ số an toàn (1.0 = đúng bằng rec của game; tăng lên 1.1 nếu muốn chắc thắng hơn)
-local STORY_AUTO_MODE: any = true -- true = đẩy map tới khi thua rồi sang Inf | "repeat" = lặp 1 màn
-local MAX_STORY_LOSSES = 2 -- Số lần chết tối đa ở Story trước khi chuyển sang Infinite
+local LOOP_INTERVAL = cfg("LOOP_INTERVAL", 2)
+local ENABLE_AUTO_INF = cfg("ENABLE_AUTO_INF", true)
+local ENABLE_AUTO_STORY = cfg("ENABLE_AUTO_STORY", true)
+local ENABLE_AUTO_RAID = cfg("ENABLE_AUTO_RAID", true)
+local MIN_PLAYER_LEVEL_FOR_RAID = cfg("MIN_PLAYER_LEVEL_FOR_RAID", 25)
+local RAID_POWER_MULT = cfg("RAID_POWER_MULT", 1.0)
+local STORY_AUTO_MODE: any = cfg("STORY_AUTO_MODE", true) -- true | "repeat"
+local MAX_STORY_LOSSES = cfg("MAX_STORY_LOSSES", 2)
 local storyWaitPower = 0 -- Nếu > 0: đi Infinite tới khi TeamPower >= storyWaitPower mới quay lại Story
 
 -- Hook StoryUI.OnEnd & UI.Defeat to track Story deaths & Infinite runs
@@ -170,29 +211,29 @@ end
 UI.Defeat = function(res, ...)
 	return origUIDefeat(res, ...)
 end
-local ENABLE_GUILD_QUESTS = true
-local ENABLE_DAILY_CLAIMS = true
-local ENABLE_TEAM_OPTIMIZE = true
-local ENABLE_TAVERN = true
-local ENABLE_OPEN_PETS = true
-local AUTO_FUSE_PETS = true -- Tự fuse các pet trùng loại yếu hơn vào con mạnh nhất (bỏ qua pet khóa & pet shiny)
-local ENABLE_EQUIP_BEST_PET = true
-local ENABLE_EQUIP_BEST_GEAR = true
-local AUTO_UPGRADE_EQUIPPED_GEAR = true -- Tự nâng cấp gear Legendary/Mythic đang mặc (chỉ chạy khi dư >= 25,000 Gems để không hụt tiền Awaken)
-local ENABLE_AUTO_CREST = true -- Tự roll Crest cho 4 tướng trong team tới khi ra Legendary (3), Mythic (4) hoặc Secret (5) là giữ luôn
-local CREST_MIN_RARITY = 3 -- 3 = Legendary, 4 = Mythic, 5 = Secret
-local AUTO_SALVAGE_GEAR = true -- Tự salvage gear dưới Epic (Common=1, Rare=2), giữ toàn bộ Epic (3) trở lên (Legendary=4...)
-local KEEP_MIN_GEAR_RARITY = 3 -- 1=Common, 2=Rare, 3=Epic, 4=Legendary
-local GEAR_FULL_SALVAGE_EPICS = 50 -- Khi túi đầy, tự xóa 50 món Epic yếu nhất (chưa mặc & chưa khóa)
-local AUTO_SELL_JUNK_PETS = true
-local SELL_MAX_RARITY = 3 -- Bán pet từ rarity <= 3 (bỏ qua rarity >= 4, pet đang mặc, pet đã lock, và pet shiny)
-local AUTO_UPGRADE_DUPE = true
-local AUTO_AWAKEN = true
-local ENABLE_AUTO_FEED_SCROLLS = true -- Chỉ tự dùng XP Scrolls để kéo level cho 4 tướng đang ở trong team (nhất là con Lv.1 mới thay vào)
-local ENABLE_STARTER_SUMMON = true -- Tự roll x10 cho acc mới tới khi đủ 1 Tank + 1 Healer + 2 DPS (>= Legendary) rồi tự dừng
-local STARTER_MIN_RARITY = 3 -- 3 = Legendary
-local BALANCED_ROLES = true
-local RANK_BY_BASE_STATS = true -- true: ưu tiên Rarity cao (Legendary > Epic > Rare) -> Base stats -> Level để kéo tướng xịn lên; false: xếp theo Power hiện tại
+local ENABLE_GUILD_QUESTS = cfg("ENABLE_GUILD_QUESTS", true)
+local ENABLE_DAILY_CLAIMS = cfg("ENABLE_DAILY_CLAIMS", true)
+local ENABLE_TEAM_OPTIMIZE = cfg("ENABLE_TEAM_OPTIMIZE", true)
+local ENABLE_TAVERN = cfg("ENABLE_TAVERN", true)
+local ENABLE_OPEN_PETS = cfg("ENABLE_OPEN_PETS", true)
+local AUTO_FUSE_PETS = cfg("AUTO_FUSE_PETS", true)
+local ENABLE_EQUIP_BEST_PET = cfg("ENABLE_EQUIP_BEST_PET", true)
+local ENABLE_EQUIP_BEST_GEAR = cfg("ENABLE_EQUIP_BEST_GEAR", true)
+local AUTO_UPGRADE_EQUIPPED_GEAR = cfg("AUTO_UPGRADE_EQUIPPED_GEAR", true)
+local ENABLE_AUTO_CREST = cfg("ENABLE_AUTO_CREST", true)
+local CREST_MIN_RARITY = cfg("CREST_MIN_RARITY", 3) -- 3 = Legendary, 4 = Mythic, 5 = Secret
+local AUTO_SALVAGE_GEAR = cfg("AUTO_SALVAGE_GEAR", true)
+local KEEP_MIN_GEAR_RARITY = cfg("KEEP_MIN_GEAR_RARITY", 3) -- 1=Common, 2=Rare, 3=Epic, 4=Legendary
+local GEAR_FULL_SALVAGE_EPICS = cfg("GEAR_FULL_SALVAGE_EPICS", 50)
+local AUTO_SELL_JUNK_PETS = cfg("AUTO_SELL_JUNK_PETS", true)
+local SELL_MAX_RARITY = cfg("SELL_MAX_RARITY", 3)
+local AUTO_UPGRADE_DUPE = cfg("AUTO_UPGRADE_DUPE", true)
+local AUTO_AWAKEN = cfg("AUTO_AWAKEN", true)
+local ENABLE_AUTO_FEED_SCROLLS = cfg("ENABLE_AUTO_FEED_SCROLLS", true)
+local ENABLE_STARTER_SUMMON = cfg("ENABLE_STARTER_SUMMON", true)
+local STARTER_MIN_RARITY = cfg("STARTER_MIN_RARITY", 3)
+local BALANCED_ROLES = cfg("BALANCED_ROLES", true)
+local RANK_BY_BASE_STATS = cfg("RANK_BY_BASE_STATS", true)
 local MAX_TEAM = Balance.MaxTeam or 4
 
 -- Remotes
