@@ -1,9 +1,11 @@
 -- StarterPlayerScripts/PerfectAutoGems.client.lua
 -- Anti-AFK
 repeat task.wait() until (game:IsLoaded());
-for i,v in pairs(getconnections(game:GetService('Players').LocalPlayer.Idled)) do
-    v:Disable();
-end;
+if typeof(getconnections) == "function" then
+	for _, v in pairs(getconnections(game:GetService("Players").LocalPlayer.Idled)) do
+		v:Disable()
+	end
+end
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
