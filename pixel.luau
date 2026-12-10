@@ -8,6 +8,7 @@ end;
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+local StatsService = game:GetService("Stats")
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
@@ -48,9 +49,9 @@ gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.fromOffset(210, 44)
-frame.Position = UDim2.new(0.5, -105, 0, 56)
-frame.BackgroundColor3 = Color3.fromRGB(22, 24, 34)
+frame.Size = UDim2.fromOffset(276, 108)
+frame.Position = UDim2.new(0.5, -138, 0, 56)
+frame.BackgroundColor3 = Color3.fromRGB(16, 18, 26)
 frame.BorderSizePixel = 0
 frame.Active = true
 frame.Parent = gui
@@ -59,33 +60,111 @@ local corner = Instance.new("UICorner")
 corner.CornerRadius = UDim.new(0, 8)
 corner.Parent = frame
 
+local topAccent = Instance.new("Frame")
+topAccent.Size = UDim2.new(1, 0, 0, 2)
+topAccent.BackgroundColor3 = Color3.fromRGB(255, 72, 32)
+topAccent.BorderSizePixel = 0
+topAccent.Parent = frame
+
 local toggleBtn = Instance.new("TextButton")
-toggleBtn.Size = UDim2.fromOffset(115, 34)
-toggleBtn.Position = UDim2.fromOffset(5, 5)
+toggleBtn.Size = UDim2.fromOffset(148, 28)
+toggleBtn.Position = UDim2.fromOffset(6, 6)
 toggleBtn.Font = Enum.Font.GothamBold
-toggleBtn.TextSize = 14
+toggleBtn.TextSize = 12
 toggleBtn.TextColor3 = Color3.new(1, 1, 1)
 toggleBtn.Active = true
 toggleBtn.Parent = frame
 
 local toggleCorner = Instance.new("UICorner")
-toggleCorner.CornerRadius = UDim.new(0, 6)
+toggleCorner.CornerRadius = UDim.new(0, 5)
 toggleCorner.Parent = toggleBtn
 
 local unloadBtn = Instance.new("TextButton")
-unloadBtn.Size = UDim2.fromOffset(80, 34)
-unloadBtn.Position = UDim2.fromOffset(125, 5)
+unloadBtn.Size = UDim2.fromOffset(110, 28)
+unloadBtn.Position = UDim2.fromOffset(160, 6)
 unloadBtn.BackgroundColor3 = Color3.fromRGB(185, 55, 65)
 unloadBtn.Font = Enum.Font.GothamBold
-unloadBtn.TextSize = 14
+unloadBtn.TextSize = 12
 unloadBtn.TextColor3 = Color3.new(1, 1, 1)
 unloadBtn.Text = "UNLOAD"
 unloadBtn.Active = true
 unloadBtn.Parent = frame
 
 local unloadCorner = Instance.new("UICorner")
-unloadCorner.CornerRadius = UDim.new(0, 6)
+unloadCorner.CornerRadius = UDim.new(0, 5)
 unloadCorner.Parent = unloadBtn
+
+local function makeStatRow(yOffset: number, labelText: string)
+	local row = Instance.new("Frame")
+	row.BackgroundTransparency = 1
+	row.Size = UDim2.new(1, -16, 0, 18)
+	row.Position = UDim2.fromOffset(8, yOffset)
+	row.Parent = frame
+
+	local left = Instance.new("TextLabel")
+	left.BackgroundTransparency = 1
+	left.Size = UDim2.fromOffset(64, 18)
+	left.Font = Enum.Font.GothamSemibold
+	left.TextSize = 12
+	left.TextColor3 = Color3.fromRGB(165, 172, 190)
+	left.TextXAlignment = Enum.TextXAlignment.Left
+	left.Text = labelText
+	left.Parent = row
+
+	local right = Instance.new("TextLabel")
+	right.BackgroundTransparency = 1
+	right.Size = UDim2.new(1, -68, 0, 18)
+	right.Position = UDim2.fromOffset(68, 0)
+	right.Font = Enum.Font.Gotham
+	right.TextSize = 12
+	right.TextColor3 = Color3.fromRGB(235, 240, 250)
+	right.TextXAlignment = Enum.TextXAlignment.Right
+	right.TextTruncate = Enum.TextTruncate.AtEnd
+	right.Text = "-"
+	right.Parent = row
+
+	return right
+end
+
+local playtimeLabel = makeStatRow(40, "Playtime")
+local statusLabel = makeStatRow(60, "Status")
+local pingLabel = makeStatRow(80, "Ping")
+
+local startClock = os.clock()
+local currentStatus = "Starting..."
+
+local function setStatus(text: string)
+	currentStatus = text
+	if statusLabel and statusLabel.Parent then
+		statusLabel.Text = text
+	end
+end
+
+local function updateOverlayStats()
+	if not frame or not frame.Parent then
+		return
+	end
+	local sec = math.max(0, math.floor(os.clock() - startClock))
+	local h = sec // 3600
+	local m = (sec % 3600) // 60
+	local s = sec % 60
+	playtimeLabel.Text = if h > 0 then string.format("%02d:%02d:%02d", h, m, s) else string.format("%02d:%02d", m, s)
+	statusLabel.Text = if enabled then currentStatus else "PAUSED"
+
+	local pingMs = 0
+	pcall(function()
+		local netStats = StatsService:FindFirstChild("Network")
+		local serverStats = netStats and netStats:FindFirstChild("ServerStatsItem")
+		local dataPing = serverStats and serverStats:FindFirstChild("Data Ping")
+		if dataPing and dataPing.GetValue then
+			pingMs = math.floor(dataPing:GetValue() + 0.5)
+		else
+			pingMs = math.floor(localPlayer:GetNetworkPing() * 1000 + 0.5)
+		end
+	end)
+	pingLabel.Text = tostring(pingMs) .. " ms"
+end
+updateOverlayStats()
 
 local function refreshUI()
 	toggleBtn.Text = enabled and "AUTO: ON" or "AUTO: OFF"
@@ -1392,6 +1471,22 @@ local function runClaims(data)
 				end
 			end
 		end
+
+		-- Auto-claim Fighter Index collection milestones (OWN 8, 16, 32, 48, 56, ALL...)
+		if type(Meta.IndexRewards) == "table" and Meta.MilestoneProgress then
+			for _, m in ipairs(Meta.IndexRewards) do
+				local prog = Meta.MilestoneProgress(data, m)
+				local claimed = type(data.ms) == "table" and data.ms[m.id]
+				if not claimed and prog >= m.goal then
+					local res = safeInvoke(ClaimFunc, "milestone", m.id)
+					if type(res) == "table" and res.ok then
+						data.ms = data.ms or {}
+						data.ms[m.id] = true
+					end
+					task.wait(0.05)
+				end
+			end
+		end
 	end
 
 	if not ENABLE_GUILD_QUESTS then
@@ -1739,8 +1834,11 @@ while not unloaded do
 			end
 		end
 
+		local modeStatus = "Idle"
 		if not startedBossRush and not BossRushUI.InRush() then
 			if bestRaidDiff and (RAID_FOCUS or not canRunStory) then
+				modeStatus = "Raid (Diff " .. tostring(bestRaidDiff) .. ")"
+				setStatus(modeStatus)
 				if not data.raidAuto then
 					SettingEvent:FireServer("raidAuto", true)
 					data.raidAuto = true
@@ -1797,6 +1895,8 @@ while not unloaded do
 				end)
 			end
 			elseif ENABLE_AUTO_STORY then
+				modeStatus = if canRunStory then ("Story " .. tostring(targetStage or "?")) else "Infinite (Power Farm)"
+				setStatus(modeStatus)
 				if ENABLE_AUTO_INF and not data.auto then
 					SettingEvent:FireServer("auto", true)
 				end
@@ -1822,10 +1922,15 @@ while not unloaded do
 					end
 				end
 			elseif ENABLE_AUTO_INF then
+				modeStatus = "Infinite Wave"
+				setStatus(modeStatus)
 				if not data.auto then
 					SettingEvent:FireServer("auto", true)
 				end
 			end
+		else
+			modeStatus = "Boss Rush"
+			setStatus(modeStatus)
 		end
 		pcall(runCodes)
 		pcall(runSummon, data)
@@ -1870,10 +1975,12 @@ while not unloaded do
 		if ENABLE_DAILY_CLAIMS or ENABLE_GUILD_QUESTS then
 			pcall(runClaims, data)
 		end
+		setStatus(modeStatus)
 	end
 
 	local elapsed = 0
 	while not unloaded and elapsed < LOOP_INTERVAL do
+		updateOverlayStats()
 		if enabled then
 			local d = UI and UI.Data and UI.Data()
 			if type(d) == "table" then
