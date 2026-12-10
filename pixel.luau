@@ -1,11 +1,9 @@
 -- StarterPlayerScripts/PerfectAutoGems.client.lua
 -- Anti-AFK
 repeat task.wait() until (game:IsLoaded());
-if typeof(getconnections) == "function" then
-	for _, v in pairs(getconnections(game:GetService("Players").LocalPlayer.Idled)) do
-		v:Disable()
-	end
-end
+for i,v in pairs(getconnections(game:GetService('Players').LocalPlayer.Idled)) do
+    v:Disable();
+end;
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -222,82 +220,12 @@ table.insert(connections, frame.InputBegan:Connect(function(input)
 		dragStart = input.Position
 		startPos = frame.Position
 	end
-end))
-
-table.insert(connections, UserInputService.InputChanged:Connect(function(input)
-	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-		local delta = input.Position - dragStart
-		frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-	end
-end))
-
-table.insert(connections, UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = false
-	end
-end))
-
-table.insert(connections, toggleBtn.Activated:Connect(function()
-	enabled = not enabled
-	refreshUI()
-	updateOverlayStats()
-end))
-
-table.insert(connections, unloadBtn.Activated:Connect(unload))
-
-table.insert(connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if not gameProcessed and input.KeyCode == TOGGLE_KEY then
-		enabled = not enabled
-		refreshUI()
-		updateOverlayStats()
-	end
-end))
-
-
-
-
-
-
-local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Client = ReplicatedStorage:WaitForChild("Client")
-
-local Net = require(Shared:WaitForChild("Net"))
-local Defs = require(Shared:WaitForChild("Defs"))
-local Meta = require(Shared:WaitForChild("Meta"))
-local Balance = require(Shared:WaitForChild("Balance"))
-local Tavern = require(Shared:WaitForChild("Tavern"))
-local Elements = require(Shared:WaitForChild("Elements"))
-local Pets = require(Shared:WaitForChild("Pets"))
-local Story = require(Shared:WaitForChild("Story"))
-local Equip = require(Shared:WaitForChild("Equip"))
-local Raid = require(Shared:WaitForChild("Raid"))
-local Crests = require(Shared:WaitForChild("Crests"))
-local BossRush = require(Shared:WaitForChild("BossRush"))
-local Ramen = require(Shared:WaitForChild("Ramen"))
-local BannerUI = require(Client:WaitForChild("BannerUI"))
-local TutorialUI = require(Client:WaitForChild("TutorialUI"))
-StoryUI = require(Client:WaitForChild("StoryUI"))
-RaidUI = require(Client:WaitForChild("RaidUI"))
-BossRushUI = require(Client:WaitForChild("BossRushUI"))
-UI = require(Client:WaitForChild("UI"))
-
-local userCfg = {}
-pcall(function()
-	local env = (typeof(getgenv) == "function" and getgenv()) or _G
-	if type(env.AutoConfig) == "table" then
-		userCfg = env.AutoConfig
-	end
-end)
-
-local function cfg(key: string, default: any, section: string?, subKey: string?): any
-	if userCfg[key] ~= nil then
-		return userCfg[key]
-	end
-	if section and subKey and type(userCfg[section]) == "table" and userCfg[section][subKey] ~= nil then
-		return userCfg[section][subKey]
-	end
-	return default
 end
+
+
+
+
+
 
 -- Config toggles (hỗ trợ cả dạng bảng lồng AutoConfig.Farm / Summon / Loot / Clan / Squad lẫn key phẳng)
 local LOOP_INTERVAL = cfg("LOOP_INTERVAL", 2)
