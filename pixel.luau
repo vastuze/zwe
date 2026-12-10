@@ -222,12 +222,59 @@ table.insert(connections, frame.InputBegan:Connect(function(input)
 		dragStart = input.Position
 		startPos = frame.Position
 	end
+end))
+
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end))
+
+table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end))
+
+table.insert(connections, toggleBtn.Activated:Connect(function()
+	enabled = not enabled
+	refreshUI()
+	updateOverlayStats()
+end))
+
+table.insert(connections, unloadBtn.Activated:Connect(unload))
+
+table.insert(connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if not gameProcessed and input.KeyCode == TOGGLE_KEY then
+		enabled = not enabled
+		refreshUI()
+		updateOverlayStats()
+	end
+end))
+
+
+
+
+
+
+local userCfg = {}
+pcall(function()
+	local env = (typeof(getgenv) == "function" and getgenv()) or _G
+	if type(env.AutoConfig) == "table" then
+		userCfg = env.AutoConfig
+	end
+end)
+
+local function cfg(key: string, default: any, section: string?, subKey: string?): any
+	if userCfg[key] ~= nil then
+		return userCfg[key]
+	end
+	if section and subKey and type(userCfg[section]) == "table" and userCfg[section][subKey] ~= nil then
+		return userCfg[section][subKey]
+	end
+	return default
 end
-
-
-
-
-
 
 -- Config toggles (hỗ trợ cả dạng bảng lồng AutoConfig.Farm / Summon / Loot / Clan / Squad lẫn key phẳng)
 local LOOP_INTERVAL = cfg("LOOP_INTERVAL", 2)
