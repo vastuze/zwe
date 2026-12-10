@@ -1,4 +1,10 @@
 -- StarterPlayerScripts/PerfectAutoGems.client.lua
+-- Anti-AFK
+repeat task.wait() until (game:IsLoaded());
+for i,v in pairs(getconnections(game:GetService('Players').LocalPlayer.Idled)) do
+    v:Disable();
+end;
+
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -25,7 +31,7 @@ local lastGuildCheck = 0
 local lastSummonCheck = 0
 local starterGemsSpent = 0
 local redeemedCodes = {}
-local connections: { RBXScriptConnection } = {}
+local connections = {}
 
 -- Minimal Control UI (created first so it always shows above HUD/TopBar)
 local existingGui = playerGui:FindFirstChild("AutoGemsControlUI")
@@ -135,12 +141,80 @@ table.insert(connections, frame.InputBegan:Connect(function(input)
 		dragStart = input.Position
 		startPos = frame.Position
 	end
+end))
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end))
+table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end))
+
+table.insert(connections, toggleBtn.Activated:Connect(function()
+	enabled = not enabled
+	refreshUI()
+end))
+
+table.insert(connections, unloadBtn.Activated:Connect(unload))
+
+table.insert(connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if not gameProcessed and input.KeyCode == TOGGLE_KEY then
+		enabled = not enabled
+		refreshUI()
+	end
+end))
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Client = ReplicatedStorage:WaitForChild("Client")
+
+local Net = require(Shared:WaitForChild("Net"))
+local Defs = require(Shared:WaitForChild("Defs"))
+local Meta = require(Shared:WaitForChild("Meta"))
+local Balance = require(Shared:WaitForChild("Balance"))
+local Tavern = require(Shared:WaitForChild("Tavern"))
+local Elements = require(Shared:WaitForChild("Elements"))
+local Pets = require(Shared:WaitForChild("Pets"))
+local Story = require(Shared:WaitForChild("Story"))
+local Equip = require(Shared:WaitForChild("Equip"))
+local Raid = require(Shared:WaitForChild("Raid"))
+local Crests = require(Shared:WaitForChild("Crests"))
+local BossRush = require(Shared:WaitForChild("BossRush"))
+local Ramen = require(Shared:WaitForChild("Ramen"))
+local BannerUI = require(Client:WaitForChild("BannerUI"))
+local TutorialUI = require(Client:WaitForChild("TutorialUI"))
+StoryUI = require(Client:WaitForChild("StoryUI"))
+RaidUI = require(Client:WaitForChild("RaidUI"))
+BossRushUI = require(Client:WaitForChild("BossRushUI"))
+UI = require(Client:WaitForChild("UI"))
+
+-- External config override (supports _G.AutoConfig, _G.Config, getgenv().AutoConfig, getgenv().Config)
+local userCfg = {}
+pcall(function()
+	local env = (typeof(getgenv) == "function" and getgenv()) or _G
+	if type(env.AutoConfig) == "table" then
+		userCfg = env.AutoConfig
+	elseif type(env.Config) == "table" then
+		userCfg = env.Config
+	elseif type(_G.AutoConfig) == "table" then
+		userCfg = _G.AutoConfig
+	elseif type(_G.Config) == "table" then
+		userCfg = _G.Config
+	end
+end)
+
+local function cfg(key, default, section, subKey)
+	if section and subKey and type(userCfg[section]) == "table" and userCfg[section][subKey] ~= nil then
+		return userCfg[section][subKey]
+	end
+	if userCfg[key] ~= nil then
+		return userCfg[key]
+	end
+	return default
 end
-
-
-
-
-
 
 -- Config toggles (hỗ trợ cả dạng bảng lồng AutoConfig.Farm / Summon / Loot / Clan / Squad lẫn key phẳng)
 local LOOP_INTERVAL = cfg("LOOP_INTERVAL", 2)
@@ -149,10 +223,10 @@ local LOOP_INTERVAL = cfg("LOOP_INTERVAL", 2)
 local ENABLE_AUTO_INF = cfg("ENABLE_AUTO_INF", true, "Farm", "Inf")
 local ENABLE_AUTO_STORY = cfg("ENABLE_AUTO_STORY", true, "Farm", "Story")
 local ENABLE_AUTO_RAID = cfg("ENABLE_AUTO_RAID", true, "Farm", "Raid")
-local RAID_DIFFICULTY: any = cfg("RAID_DIFFICULTY", "auto", "Farm", "RaidDifficulty") -- "auto" | 1 | 2 | 3
+local RAID_DIFFICULTY = cfg("RAID_DIFFICULTY", "auto", "Farm", "RaidDifficulty") -- "auto" | 1 | 2 | 3
 local MIN_PLAYER_LEVEL_FOR_RAID = cfg("MIN_PLAYER_LEVEL_FOR_RAID", 50, "Farm", "MinLevelForRaid")
 local RAID_POWER_MULT = cfg("RAID_POWER_MULT", 1.0)
-local RAID_BOSS_CFG: any = cfg("RAID_BOSS", "auto", "Farm", "RaidBoss") -- "auto" | "gun" | "golem" | "twin" | "loop" | { ... }
+local RAID_BOSS_CFG = cfg("RAID_BOSS", "auto", "Farm", "RaidBoss") -- "auto" | "gun" | "golem" | "twin" | "loop" | { ... }
 local RAID_LOOP_WINS = cfg("RAID_LOOP_WINS", 1, "Farm", "RaidLoopWins")
 local RAID_FOCUS = cfg("RAID_FOCUS", true, "Farm", "RaidFocus")
 local ENABLE_BOSS_RUSH = cfg("ENABLE_BOSS_RUSH", true, "Farm", "BossRush")
@@ -161,7 +235,7 @@ local ENABLE_TAVERN = cfg("ENABLE_TAVERN", true, "Farm", "Tavern")
 local ENABLE_GUILD_QUESTS = cfg("ENABLE_GUILD_QUESTS", true, "Farm", "GuildClaims")
 local ENABLE_DAILY_CLAIMS = cfg("ENABLE_DAILY_CLAIMS", true)
 local ENABLE_GUILD_BOSS = cfg("ENABLE_GUILD_BOSS", false, "Farm", "GuildBoss")
-local STORY_AUTO_MODE: any = cfg("STORY_AUTO_MODE", true) -- true | "repeat"
+local STORY_AUTO_MODE = cfg("STORY_AUTO_MODE", true) -- true | "repeat"
 local MAX_STORY_LOSSES = cfg("MAX_STORY_LOSSES", 2, "Farm", "MaxStoryLosses")
 local storyWaitPower = 0 -- Nếu > 0: đi Infinite tới khi TeamPower >= storyWaitPower mới quay lại Story
 local MAX_RAID_LOSSES = cfg("MAX_RAID_LOSSES", 2, "Farm", "MaxRaidLosses")
@@ -333,7 +407,7 @@ local TutorialFunc = Net.Func("Tutorial")
 local SetTeamEvent = Net.Event("SetTeam")
 local SettingEvent = Net.Event("Setting")
 
-local function safeInvoke(fn: RemoteFunction, ...)
+local function safeInvoke(fn, ...)
 	local ok, res = pcall(fn.InvokeServer, fn, ...)
 	return ok and res or nil
 end
@@ -348,7 +422,7 @@ local function waitForData()
 end
 
 -- 1. Starter Summon (roll x10 until 1 Tank + 1 Healer + 2 DPS >= Legendary, then stop forever)
-local function hasFullStarterRoles(data): boolean
+local function hasFullStarterRoles(data)
 	local tanks, healers, dps = 0, 0, 0
 	for key in pairs(data.owned) do
 		local def = Defs.Chars[key]
@@ -1084,7 +1158,7 @@ local function salvageWeakGear(data)
 end
 
 
-local function crestRoleScore(charClass: string, crestId: string?): number
+local function crestRoleScore(charClass, crestId)
 	if not crestId then
 		return 0
 	end
@@ -1192,7 +1266,7 @@ end
 
 
 -- 3. Auto Tavern (collect done + send gems quests first)
-local function matchesReq(key: string, req): boolean
+local function matchesReq(key, req)
 	local def = Defs.Chars[key]
 	if not def then
 		return false
@@ -1552,7 +1626,7 @@ local function runClanAndGuildBoss(data)
 end
 
 local RAID_ALIAS = { gun = "raid_gun", golem = "rb_golem", twin = "rb_twin" }
-local function resolveRaidBossKey(data): string
+local function resolveRaidBossKey(data)
 	if type(RAID_BOSS_CFG) == "table" and #RAID_BOSS_CFG > 0 then
 		if raidLoopWinsCount >= RAID_LOOP_WINS then
 			raidLoopWinsCount = 0
