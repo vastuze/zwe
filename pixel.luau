@@ -258,6 +258,29 @@ end))
 
 
 
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Client = ReplicatedStorage:WaitForChild("Client")
+
+local Net = require(Shared:WaitForChild("Net"))
+local Defs = require(Shared:WaitForChild("Defs"))
+local Meta = require(Shared:WaitForChild("Meta"))
+local Balance = require(Shared:WaitForChild("Balance"))
+local Tavern = require(Shared:WaitForChild("Tavern"))
+local Elements = require(Shared:WaitForChild("Elements"))
+local Pets = require(Shared:WaitForChild("Pets"))
+local Story = require(Shared:WaitForChild("Story"))
+local Equip = require(Shared:WaitForChild("Equip"))
+local Raid = require(Shared:WaitForChild("Raid"))
+local Crests = require(Shared:WaitForChild("Crests"))
+local BossRush = require(Shared:WaitForChild("BossRush"))
+local Ramen = require(Shared:WaitForChild("Ramen"))
+local BannerUI = require(Client:WaitForChild("BannerUI"))
+local TutorialUI = require(Client:WaitForChild("TutorialUI"))
+StoryUI = require(Client:WaitForChild("StoryUI"))
+RaidUI = require(Client:WaitForChild("RaidUI"))
+BossRushUI = require(Client:WaitForChild("BossRushUI"))
+UI = require(Client:WaitForChild("UI"))
+
 local userCfg = {}
 pcall(function()
 	local env = (typeof(getgenv) == "function" and getgenv()) or _G
