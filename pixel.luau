@@ -1,3 +1,9 @@
+repeat task.wait() until (game:IsLoaded());
+for i,v in pairs(getconnections(game:GetService('Players').LocalPlayer.Idled)) do
+    v:Disable();
+end;
+
+
 -- StarterPlayerScripts/PerfectAutoGems.client.lua
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
