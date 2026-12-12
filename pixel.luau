@@ -253,15 +253,11 @@ local MAX_RAID_LOSSES = cfg("MAX_RAID_LOSSES", 2, "Farm", "MaxRaidLosses")
 local raidWaitPower = 0 -- Nếu > 0: tạm ngưng Raid tới khi TeamPower >= raidWaitPower
 
 -- Summon & Codes
-local SUMMON_TARGET_SOUL_KING = cfg("TargetSoulKing", false, "Summon", "TargetSoulKing")
-local SUMMON_SOUL_KING_MORE = cfg("SoulKingMore", false, "Summon", "SoulKingMore")
-local SUMMON_START_AT_GEMS = cfg("StartAtGems", 50000, "Summon", "StartAtGems")
+local SUMMON_ROLL_AT_GEMS = cfg("RollAtGems", 75000, "Summon", "RollAtGems")
 local SUMMON_MYTHICS = cfg("Mythics", 2, "Summon", "Mythics")
-local SUMMON_STARTER_BUDGET = cfg("StarterBudget", 50000, "Summon", "StarterBudget")
-local SUMMON_HUNT_AFTER_STARTER = cfg("HuntAfterStarter", false, "Summon", "HuntAfterStarter")
-local SUMMON_KEEP_GEMS = cfg("KeepGems", 5000, "Summon", "KeepGems")
 local SUMMON_BANNER = cfg("Banner", "limited", "Summon", "Banner")
 local SUMMON_CODES = cfg("Codes", {}, "Summon", "Codes")
+local rollSpreeActive = false
 
 -- Clan
 local CLAN_AUTO_ENTER = cfg("AutoEnter", false, "Clan", "AutoEnter")
@@ -1534,19 +1530,13 @@ local function runCodes()
 	end
 end
 
--- 6. Smart Summon (Soul King / Mythics / StarterBudget / Banner)
+-- 6. Smart Summon (Wait until RollAtGems, then roll until Mythics reached and stop)
 local function runSummon(data)
-	if (os.clock() - lastSummonCheck) < 5 then
+	if SUMMON_MYTHICS <= 0 or (os.clock() - lastSummonCheck) < 2 then
 		return
 	end
 	lastSummonCheck = os.clock()
 
-	local gems = tonumber(data.gems) or 0
-	if gems <= SUMMON_KEEP_GEMS then
-		return
-	end
-
-	local hasSoulKing = data.owned and data.owned["soulking"] ~= nil
 	local mythicCount = 0
 	for key in pairs(data.owned or {}) do
 		local def = Defs.Chars and Defs.Chars[key]
@@ -1555,20 +1545,21 @@ local function runSummon(data)
 		end
 	end
 
-	local starterDone = (SUMMON_STARTER_BUDGET <= 0) or (starterGemsSpent >= SUMMON_STARTER_BUDGET) or (mythicCount >= SUMMON_MYTHICS and SUMMON_MYTHICS > 0)
-	local shouldRoll = false
-
-	if not starterDone then
-		shouldRoll = true
-	elseif (SUMMON_TARGET_SOUL_KING or SUMMON_HUNT_AFTER_STARTER) then
-		if (not hasSoulKing or SUMMON_SOUL_KING_MORE) and gems >= SUMMON_START_AT_GEMS then
-			shouldRoll = true
-		end
-	elseif SUMMON_MYTHICS > 0 and mythicCount < SUMMON_MYTHICS then
-		shouldRoll = true
+	if mythicCount >= SUMMON_MYTHICS then
+		rollSpreeActive = false
+		return
 	end
 
-	if not shouldRoll then
+	local gems = tonumber(data.gems) or 0
+	if not rollSpreeActive then
+		if gems < SUMMON_ROLL_AT_GEMS then
+			return
+		end
+		rollSpreeActive = true
+	end
+
+	if gems < 100 then
+		rollSpreeActive = false
 		return
 	end
 
@@ -1580,18 +1571,11 @@ local function runSummon(data)
 		end
 	end
 
-	local spendable = gems - SUMMON_KEEP_GEMS
-	if spendable < 100 then
-		return
-	end
-	local count = (spendable >= 1000) and 10 or 1
+	local count = (gems >= 5000) and 50 or (gems >= 1000) and 10 or 1
 	local cost = count * 100
 	local res = safeInvoke(RollFunc, count, bannerId, nil, nil, bannerId and BannerUI.TierId() or nil)
 	if type(res) == "table" and res.ok then
 		data.gems = math.max(0, gems - cost)
-		if not starterDone then
-			starterGemsSpent += cost
-		end
 		for _, item in ipairs(res.results or {}) do
 			if item.key and data.owned[item.key] == nil then
 				data.owned[item.key] = 0
@@ -1984,8 +1968,12 @@ while not unloaded do
 		if enabled then
 			local d = UI and UI.Data and UI.Data()
 			if type(d) == "table" then
-				if ENABLE_AUTO_CREST and type(d.crestPending) == "table" then
-					pcall(resolvePendingCrest, d)
+				if ENABLE_AUTO_CREST then
+					if type(d.crestPending) == "table" then
+						pcall(resolvePendingCrest, d)
+					else
+						pcall(closeCrestAskUI)
+					end
 				end
 				if ENABLE_AUTO_REFORGE and type(d.smithPending) == "table" then
 					pcall(resolvePendingSmith, d)
