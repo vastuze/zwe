@@ -1692,11 +1692,14 @@ while not unloaded do
 		if unloaded then
 			break
 		end
-		-- Auto-complete Tutorial on new accounts instead of waiting
+		-- Auto-complete Tutorial on new accounts (press LET'S GO! -> skip -> done)
 		if TutorialUI.Active() or (tonumber(data.tut) or 2) < 2 then
 			pcall(function()
+				if TutorialUI.Active() then
+					pcall(TutorialUI.Go) -- Press "LET'S GO!" on welcome popup
+					task.wait(0.1)
+				end
 				if (tonumber(data.tut) or 0) == 0 then
-					-- Do the free tutorial pull if needed, then mark tutorial done
 					safeInvoke(RollFunc, 1, "std", true)
 					task.wait(0.2)
 				end
