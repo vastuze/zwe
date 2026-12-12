@@ -1,14 +1,17 @@
 -- StarterPlayerScripts/PerfectAutoGems.client.lua
--- Anti-AFK
-repeat task.wait() until (game:IsLoaded());
-for i,v in pairs(getconnections(game:GetService('Players').LocalPlayer.Idled)) do
-    v:Disable();
-end;
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local StatsService = game:GetService("Stats")
+
+repeat task.wait() until game:IsLoaded() and Players.LocalPlayer
+pcall(function()
+	if typeof(getconnections) == "function" then
+		for _, v in pairs(getconnections(Players.LocalPlayer.Idled)) do
+			v:Disable()
+		end
+	end
+end)
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
@@ -167,10 +170,12 @@ end
 updateOverlayStats()
 
 local function refreshUI()
+print("[AutoGems] Loaded UI")
 	toggleBtn.Text = enabled and "AUTO: ON" or "AUTO: OFF"
 	toggleBtn.BackgroundColor3 = enabled and Color3.fromRGB(45, 165, 95) or Color3.fromRGB(95, 100, 115)
 end
 refreshUI()
+print("[AutoGems] Loaded UI")
 
 local TOGGLE_KEY = Enum.KeyCode.F6
 local StoryUI, RaidUI, BossRushUI, UI = nil, nil, nil, nil
