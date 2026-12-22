@@ -25,7 +25,7 @@
         NoTitanLag = true, -- Tắt ParticleEmitter/Beam/Trail trong thư mục Titans trên client.
 
         MissionTimer = 5, -- Giữ để tương thích config (5-60); KHÔNG còn dùng để tự về Lobby.
-        MultiHit = 9, -- Tối đa 1-9 Nape được gửi trong một lượt đánh.
+        MultiHit = 7, -- Tối đa 1-9 Nape được gửi trong một lượt đánh.
         InfiniteSpears = false, -- Chỉ đặt thuộc tính Spears phía client; không bảo đảm server chấp nhận.
 
         -- AutoRetry gửi Retry khi Rewards hiện. AutoReload thay/nạp blade khi hết.
