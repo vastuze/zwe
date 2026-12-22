@@ -25,7 +25,7 @@
         NoTitanLag = true, -- Tắt ParticleEmitter/Beam/Trail trong thư mục Titans trên client.
 
         MissionTimer = 5, -- Giữ để tương thích config (5-60); KHÔNG còn dùng để tự về Lobby.
-        MultiHit = 5, -- Tối đa 1-9 Nape được gửi trong một lượt đánh.
+        MultiHit = 9, -- Tối đa 1-9 Nape được gửi trong một lượt đánh.
         InfiniteSpears = false, -- Chỉ đặt thuộc tính Spears phía client; không bảo đảm server chấp nhận.
 
         -- AutoRetry gửi Retry khi Rewards hiện. AutoReload thay/nạp blade khi hết.
@@ -1790,16 +1790,41 @@
         return difficulty
     end
 
+    local postPrestigeState
+    local function postPrestigeFile()
+        return "auto_prestige_once_" .. tostring(game.GameId) .. "_" .. tostring(Players.LocalPlayer.UserId) .. ".json"
+    end
+    local function getPostPrestigeState()
+        if postPrestigeState then return postPrestigeState end
+        local saved = configEnv.AutoPrestigeOnce
+        if type(readfile) == "function" then
+            local ok, value = pcall(function()
+                return game:GetService("HttpService"):JSONDecode(readfile(postPrestigeFile()))
+            end)
+            if ok then saved = value end
+        end
+        if type(saved) == "table" and saved.userId == Players.LocalPlayer.UserId
+            and saved.gameId == game.GameId then postPrestigeState = saved end
+        return postPrestigeState
+    end
+    local function setPostPrestigeState(stage, map)
+        postPrestigeState = {stage = stage, map = map, userId = Players.LocalPlayer.UserId, gameId = game.GameId}
+        configEnv.AutoPrestigeOnce = postPrestigeState
+        if type(writefile) == "function" then
+            local ok = pcall(function()
+                writefile(postPrestigeFile(), game:GetService("HttpService"):JSONEncode(postPrestigeState))
+            end)
+            if not ok then warn("[AUTO PRESTIGE] Cannot persist one-match state across teleports.") end
+        else
+            warn("[AUTO PRESTIGE] writefile unavailable; one-match state may not survive teleport.")
+        end
+    end
+
     local function configurePostPrestigeMission()
         local randomMaps = {"Shiganshina", "Trost", "Forest", "Outskirts", "Utgard", "Docks", "Stohess", "Chapel"}
-        TCFG.AutoStart = true
-        TCFG.AutoStartType = "Shinigami"
-        TCFG.AutoStartMap = randomMaps[math.random(1, #randomMaps)]
-        TCFG.AutoStartObjective = "Skirmish"
-        TCFG.AutoStartDifficulty = "Easy"
-        TCFG.AutoStartModifiers = {}
-        configEnv.MaxDifficulty = "Easy"
-        print("[AUTO PRESTIGE] Mission sau Prestige: Shinigami / " .. TCFG.AutoStartMap .. " / Skirmish / Easy")
+        local map = randomMaps[math.random(1, #randomMaps)]
+        setPostPrestigeState("pending", map)
+        print("[AUTO PRESTIGE] One fallback match: Missions / " .. map .. " / Skirmish / Easy; AutoStart config preserved.")
     end
 
     local function tryPrestige(player)
@@ -2039,13 +2064,13 @@
                 {name = "New Level", value = tostring(finalData.Progression.Level), inline = true},
                 {name = "Skill Points", value = tostring(skillPoints), inline = true},
             })
-            print("[AUTO PRESTIGE] Prestige xong -> tạo mission Shinigami ngay trong Lobby.")
+            print("[AUTO PRESTIGE] Prestige xong -> tạo mission Missions / ngẫu nhiên / Easy ngay trong Lobby.")
             return true
         else
             warn("[AUTO PRESTIGE] Prestige phản hồi: " .. tostring(ok) .. " | " .. tostring(finalData))
             if ok and finalData == true then
                 configurePostPrestigeMission()
-                print("[AUTO PRESTIGE] Warning true -> chuyển sang mission Shinigami / random map / Easy.")
+                print("[AUTO PRESTIGE] Warning true -> chuyển sang mission Missions / random map / Easy.")
                 return true
             end
         end
@@ -2057,26 +2082,29 @@
         if TCFG.EquipPerks then pcall(equipConfiguredPerks, player) end
     end
 
-    local function startMission(player, difficulty)
+    local function startMission(player, difficulty, oneMatch)
         local remote = awaitPath(ReplicatedStorage, {"Assets", "Remotes", "GET"})
         local config = {
             Name = TCFG.AutoStartMap, Type = TCFG.AutoStartType,
             Objective = TCFG.AutoStartObjective, Difficulty = difficulty,
         }
-        local function matches(candidate)
-            if typeof(candidate) ~= "Instance" or not candidate.Parent
-                or not candidate:IsA("StringValue") or candidate.Name ~= config.Name then return false end
-            local leader = candidate:FindFirstChild("Leader")
-            return leader and leader.Value == player.Name and candidate.Value == config.Difficulty
-                and candidate:GetAttribute("Type") == config.Type
-                and candidate:GetAttribute("Objective") == config.Objective
+        if oneMatch then
+            config = {Name = oneMatch.map, Type = "Missions", Objective = "Skirmish", Difficulty = "Easy"}
         end
-        local function findMission()
+        local function matches(candidate, cfg)
+            if typeof(candidate) ~= "Instance" or not candidate.Parent
+                or not candidate:IsA("StringValue") or candidate.Name ~= cfg.Name then return false end
+            local leader = candidate:FindFirstChild("Leader")
+            return leader and leader.Value == player.Name and candidate.Value == cfg.Difficulty
+                and candidate:GetAttribute("Type") == cfg.Type
+                and candidate:GetAttribute("Objective") == cfg.Objective
+        end
+        local function findMission(cfg)
             local folder = ReplicatedStorage:FindFirstChild("Missions")
             local found
             if folder then
                 for _, candidate in ipairs(folder:GetChildren()) do
-                    if matches(candidate) then
+                    if matches(candidate, cfg) then
                         assert(not found, "Multiple matching missions; disband duplicates first.")
                         found = candidate
                     else
@@ -2091,14 +2119,23 @@
             end
             return found
         end
-        local mission = findMission()
+        local function createMission(cfg)
+            print("[AUTO PRESTIGE] Step 2: creating " .. cfg.Name .. " / " .. cfg.Type .. " / "
+                .. cfg.Objective .. " / " .. cfg.Difficulty)
+            pcall(function() remote:InvokeServer("S_Missions", "Create", cfg) end)
+            return waitForValue(function() return findMission(cfg) end)
+        end
+        local mission = findMission(config)
+        if not mission then mission = createMission(config) end
         if not mission then
-            print("[AUTO PRESTIGE] Step 2: creating " .. config.Name .. " / " .. config.Objective .. " / " .. difficulty)
-            remote:InvokeServer("S_Missions", "Create", config)
-            mission = waitForValue(findMission)
+            local fallback = {Name = "Chapel", Type = "Missions", Objective = "Skirmish", Difficulty = "Easy"}
+            print("[AUTO PRESTIGE] Primary mission failed; using fallback "
+                .. fallback.Name .. " / " .. fallback.Objective .. " / " .. fallback.Difficulty)
+            mission = createMission(fallback)
+            if mission then config = fallback end
         end
         assert(mission, "Mission did not replicate; check party and difficulty unlocks.")
-        local wanted = configEnv.Modifiers
+        local wanted = oneMatch and {} or configEnv.Modifiers
         local known = {"No Perks", "No Skills", "No Memories", "Nightmare", "Injury Prone",
             "Chronic Injuries", "Fog", "Glass Cannon", "Time Trial", "Fatigue", "Evolution",
             "Oddball", "Boring", "Simple", "Primitive"}
@@ -2106,7 +2143,7 @@
         for _, name in ipairs(wanted) do selected[name] = true end
         for _, name in ipairs(known) do if not selected[name] then excluded[#excluded + 1] = name end end
         local function enabled(name)
-            assert(matches(mission), "Mission changed or you are no longer leader.")
+            assert(matches(mission, config), "Mission changed or you are no longer leader.")
             local state = mission:GetAttribute("Modifiers")
             assert(type(state) == "string", "Modifiers attribute is not ready.")
             return state:find(name, 1, true) ~= nil
@@ -2131,6 +2168,7 @@
         for _, name in ipairs(excluded) do assert(not enabled(name), "Excluded modifier enabled: " .. name) end
         for _, name in ipairs(wanted) do assert(enabled(name), "Missing modifier: " .. name) end
         print("[AUTO PRESTIGE] Step 2: confirmed " .. #wanted .. " configured modifiers; requesting Start.")
+        if oneMatch then setPostPrestigeState("running", config.Name) end
         remote:InvokeServer("S_Missions", "Start")
         print("[AUTO PRESTIGE] Start requested.")
     end
@@ -3167,6 +3205,20 @@
                     end
 
                     if main.Parent and isVisible(main) then
+                        local once = getPostPrestigeState()
+                        if once and (once.stage == "running" or once.stage == "returning") then
+                            setPostPrestigeState("returning", once.map)
+                            print("[AUTO PRESTIGE] Fallback match finished; returning to Lobby for configured AutoStart.")
+                            if stopMissionFarm then stopMissionFarm() end
+                            repeat
+                                local post = remote("POST")
+                                if post then pcall(function() post:FireServer("Functions", "Teleport") end) end
+                                local get = remote("GET")
+                                if get then pcall(function() get:InvokeServer("Functions", "Teleport", "Lobby") end) end
+                                task.wait(5)
+                            until not inMission()
+                            return
+                        end
                         local timer = env.AutoPrestigeLobbyTimer
                         local watcher = env.AutoPrestigeRewardsWatcher
                         local gold = watcher and watcher.balance and watcher.balance()
@@ -4149,6 +4201,14 @@
         assert(player, "LocalPlayer did not load.")
         waitLobbyAutoexec(player)
         ensureLobby2D(player)
+        local once = getPostPrestigeState()
+        if once and (once.stage == "pending" or once.stage == "running") then
+            startMission(player, "Easy", once)
+            return
+        elseif once and once.stage == "returning" then
+            setPostPrestigeState("done")
+            print("[AUTO PRESTIGE] Restored configured AutoStart: " .. TCFG.AutoStartMap)
+        end
 
         -- TCFG: claim buttons for quests / battle pass, then apply equipped weapon.
         pcall(claimVisibleRewards, player)
@@ -4188,6 +4248,11 @@
         end
         local previousRank = configEnv.AutoPrestigeRank and configEnv.AutoPrestigeRank.rank
         local prestiged = tryPrestige(player)
+        local onceAfterPrestige = getPostPrestigeState()
+        if onceAfterPrestige and onceAfterPrestige.stage == "pending" then
+            startMission(player, "Easy", onceAfterPrestige)
+            return
+        end
         local currentRank = configEnv.AutoPrestigeRank and configEnv.AutoPrestigeRank.rank
         if currentRank ~= previousRank then
             initialGrade, initialPotential = captureLobbyGrade(player)
