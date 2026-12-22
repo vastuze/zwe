@@ -65,9 +65,12 @@
         PrestigeGold5 = 1000000000,
 
         -- Boosts là tên vật phẩm chính xác. Có Gold Boost thì hết boost vẫn có thể kích hoạt về Lobby.
+        -- XP Boost chỉ mua khi Prestige <= XPBoostMaxPrestige; từ Prestige 4 chỉ dùng Gold Boost.
         AutoBoosts = true,
-        Boosts = {"2x Gold Boost [2h]"},
-        BoostPurchaseCurrency = "Canes", -- "Gems", "Pumpkins" hoặc "Canes"; phải khớp currency của Shop.
+        Boosts = {"2x Gold Boost [2h]", "2x XP Boost [2h]"},
+        XPBoost = "2x XP Boost [2h]",
+        XPBoostMaxPrestige = 3,
+        BoostPurchaseCurrency = "Canes", -- Chỉ "Gems" hoặc "Canes".
 
         -- ClaimQuests nhận thưởng nhiệm vụ. AutoSkillTree dùng các nhánh và thứ tự ưu tiên bên dưới.
         ClaimQuests = true,
@@ -123,14 +126,18 @@
     TCFG.StreakToDieAt = num(TCFG.StreakToDieAt, 15000, 1, 1e12)
     if type(TCFG.Skills) ~= "table" then TCFG.Skills = {} end
     if type(TCFG.Boosts) ~= "table" then TCFG.Boosts = {} end
+    TCFG.XPBoostMaxPrestige = math.floor(num(TCFG.XPBoostMaxPrestige, 3, 0, 5))
+    if type(TCFG.XPBoost) ~= "string" or TCFG.XPBoost == "" then TCFG.XPBoost = "2x XP Boost [2h]" end
     if type(TCFG.AutoStartModifiers) ~= "table" then TCFG.AutoStartModifiers = {} end
     if type(TCFG.PerksToDelete) ~= "table" then TCFG.PerksToDelete = {} end
     TCFG.Slot = string.upper(tostring(TCFG.Slot or "A"))
     TCFG.Weapon = tostring(TCFG.Weapon or "Blades")
     TCFG.HoverMethod = "Tween"
     TCFG.BoostPurchaseCurrency = tostring(TCFG.BoostPurchaseCurrency or "Gems")
-    local currencyAliases = {cane = "Canes", canes = "Canes", pumpkin = "Pumpkins", pumpkins = "Pumpkins", gems = "Gems"}
-    TCFG.BoostPurchaseCurrency = currencyAliases[TCFG.BoostPurchaseCurrency:lower()] or TCFG.BoostPurchaseCurrency
+    local currencyAliases = {cane = "Canes", canes = "Canes", gems = "Gems", gem = "Gems"}
+    local chosenCurrency = currencyAliases[TCFG.BoostPurchaseCurrency:lower()] or "Gems"
+    TCFG.BoostPurchaseCurrency = chosenCurrency == "Canes" and "Canes" or "Gems"
+    TCFG.BoostCategory = TCFG.BoostPurchaseCurrency == "Canes" and "2_Boosts" or "1_Boosts"
     TCFG.AutoStartType = tostring(TCFG.AutoStartType or "Missions")
     TCFG.AutoStartMap = tostring(TCFG.AutoStartMap or "Shiganshina")
     TCFG.AutoStartObjective = tostring(TCFG.AutoStartObjective or "Breach")
@@ -1169,6 +1176,10 @@
     local function getCurrencyBalance(player, currency)
         local interface = player:FindFirstChild("PlayerGui")
             and player.PlayerGui:FindFirstChild("Interface")
+        local slot, data = getLiveSlot(player)
+        local liveCurrency = slot and slot.Currency or (data and data.Currency)
+        local liveAmount = liveCurrency and tonumber(liveCurrency[currency])
+        if liveAmount and liveAmount >= 0 and liveAmount < math.huge then return liveAmount end
         local ok, topbar = pcall(require, ReplicatedStorage.Modules["User Interface"].Topbar)
         if ok and type(topbar) == "table" and type(topbar.Objects) == "table" then
             for _, entry in pairs(topbar.Objects) do
@@ -1185,34 +1196,86 @@
         end
     end
 
+    local function boostTimerSeconds(player, key)
+        local boosts = player and player:FindFirstChild("Boosts")
+        local value = boosts and boosts:FindFirstChild(key)
+        if value and (value:IsA("NumberValue") or value:IsA("IntValue")) then
+            local seconds = tonumber(value.Value)
+            if seconds and seconds == seconds and seconds >= 0 and seconds < math.huge then
+                return seconds
+            end
+        end
+    end
+
+    local function isXpBoostTag(tag)
+        local text = tostring(tag):lower()
+        return text:find("xp", 1, true) ~= nil and text:find("boost", 1, true) ~= nil
+    end
+
     local function purchaseConfiguredBoosts(player)
-        if not TCFG.AutoBoosts or #TCFG.Boosts == 0 then return end
+        if not TCFG.AutoBoosts then return end
+        local prestige = readGamePrestige(player)
+        if type(prestige) ~= "number" then
+            local watcher = configEnv.AutoPrestigeRewardsWatcher
+            prestige = watcher and watcher.rank and watcher.rank() or nil
+        end
+        if type(prestige) ~= "number" then
+            local saved = configEnv.AutoPrestigeRank
+            prestige = type(saved) == "table" and saved.rank or nil
+        end
+        local maxXpPrestige = TCFG.XPBoostMaxPrestige or 3
+        local xpAllowed = type(prestige) == "number" and prestige <= maxXpPrestige
+        local tags, seen, hasXpTag = {}, {}, false
+        for _, wantedTag in ipairs(TCFG.Boosts) do
+            local tag = tostring(wantedTag)
+            if not seen[tag] then
+                seen[tag] = true
+                tags[#tags + 1] = tag
+                if isXpBoostTag(tag) then hasXpTag = true end
+            end
+        end
+        local xpTag = tostring(TCFG.XPBoost or "2x XP Boost [2h]")
+        if xpAllowed and not hasXpTag then tags[#tags + 1] = xpTag end
+        if #tags == 0 then return end
         local shop
         pcall(function() shop = require(ReplicatedStorage.Modules.Storage.Shop) end)
-        local entries = type(shop) == "table" and shop["1_Boosts"] or nil
+        local currency = TCFG.BoostPurchaseCurrency
+        local category = currency == "Canes" and "2_Boosts" or "1_Boosts"
+        local entries = type(shop) == "table" and shop[category] or nil
         if type(entries) ~= "table" then return end
         local remote = getRemote("GET")
         if not remote then return end
-        local currency = TCFG.BoostPurchaseCurrency or "Gems"
         local balance = getCurrencyBalance(player, currency)
         if type(balance) ~= "number" then return end
-        for _, wantedTag in ipairs(TCFG.Boosts) do
-            local tag = tostring(wantedTag)
-            if not tag:lower():find("gold", 1, true) then
-                for index, entry in pairs(entries) do
-                    if type(entry) == "table" and entry.Tag == tag and entry.Currency == currency
-                        and type(entry.Cost) == "number" and balance >= entry.Cost then
-                        local ok, data = pcall(function()
-                            return remote:InvokeServer("S_Market", "Buy", "1_Boosts", index, 1)
-                        end)
-                        if ok and type(data) == "table" then
-                            local slot = data.Slots and data.Slots[data.Current_Slot]
-                            local remaining = slot and slot.Currency and slot.Currency[currency]
-                            balance = type(remaining) == "number" and remaining or (balance - entry.Cost)
-                            pcall(function() remote:InvokeServer("S_Inventory", "Item", tag) end)
-                            print("[TCFG] Bought/used boost: " .. tag)
+        for _, tag in ipairs(tags) do
+            local lower = tag:lower()
+            local isXp = isXpBoostTag(tag)
+            if isXp and not xpAllowed then
+                print("[TCFG] Skip XP Boost " .. tag .. ": Prestige " .. tostring(prestige)
+                    .. " > " .. tostring(maxXpPrestige) .. " (Gold Boost only).")
+            else
+                local timerKey = lower:find("gold", 1, true) and "Gold"
+                    or (lower:find("xp", 1, true) and "XP")
+                    or (lower:find("luck", 1, true) and "Luck")
+                local active = timerKey and boostTimerSeconds(player, timerKey) or nil
+                if type(active) == "number" and active > 0 then
+                    print("[TCFG] Boost already active: " .. tag .. " (" .. math.floor(active) .. "s).")
+                else
+                    for index, entry in pairs(entries) do
+                        if type(entry) == "table" and entry.Tag == tag and entry.Currency == currency
+                            and type(entry.Cost) == "number" and balance >= entry.Cost then
+                            local ok, data = pcall(function()
+                                return remote:InvokeServer("S_Market", "Buy", category, index, 1)
+                            end)
+                            if ok and type(data) == "table" then
+                                local slot = data.Slots and data.Slots[data.Current_Slot]
+                                local remaining = slot and slot.Currency and slot.Currency[currency]
+                                balance = type(remaining) == "number" and remaining or (balance - entry.Cost)
+                                pcall(function() remote:InvokeServer("S_Inventory", "Item", tag) end)
+                                print("[TCFG] Bought/used boost: " .. tag .. " (" .. category .. ")")
+                            end
+                            break
                         end
-                        break
                     end
                 end
             end
@@ -1240,13 +1303,34 @@
 
     local function deleteConfiguredPerks(player)
         if not TCFG.DeletePerks or #TCFG.PerksToDelete == 0 then return end
-        local slot = getLiveSlot(player)
-        local storage = slot and slot.Perks and slot.Perks.Storage
-        if type(storage) ~= "table" then return end
-        local perks
-        pcall(function() perks = require(ReplicatedStorage.Modules.Storage.Perks) end)
+        local remote = getRemote("GET")
+        if not remote then return end
         local removeRarity = {}
-        for _, rarity in ipairs(TCFG.PerksToDelete) do removeRarity[tostring(rarity):lower()] = true end
+        for _, rarity in ipairs(TCFG.PerksToDelete) do
+            local name = tostring(rarity)
+            removeRarity[name:lower()] = name
+        end
+        -- Remote thật của game: Functions / Rarities / Auto_Sell / Perks / Rarity / true|false
+        -- (Rarities.lua: a1:Invoke("Functions", "Rarities", Type, Category, Rarity, bool))
+        for _, rarity in ipairs({"Common", "Rare", "Epic", "Legendary", "Mythic", "Divine"}) do
+            local target = removeRarity[rarity:lower()] ~= nil
+            local ok, result = pcall(function()
+                return remote:InvokeServer("Functions", "Rarities", "Auto_Sell", "Perks", rarity, target)
+            end)
+            if ok and result ~= nil then
+                print(string.format("[TCFG] Auto_Sell Perks %s = %s", rarity, tostring(target)))
+            else
+                warn(string.format("[TCFG] Auto_Sell Perks %s failed: %s", rarity, tostring(result)))
+            end
+            task.wait(0.08)
+        end
+        -- Bán/xóa các perk đang có sẵn trong Storage thuộc rarity list (không đụng perk đang equip).
+        local slot = getLiveSlot(player)
+        local perks = slot and slot.Perks
+        local storage = perks and perks.Storage
+        if type(storage) ~= "table" then return end
+        local perkInfo
+        pcall(function() perkInfo = require(ReplicatedStorage.Modules.Storage.Perks) end)
         local keep = {}
         for _, key in ipairs({"BodySlot", "OffenseSlot", "DefenseSlot", "SupportSlot"}) do
             local value = TCFG[key]
@@ -1255,21 +1339,24 @@
         local ids, names = {}, {}
         for id, item in pairs(storage) do
             local name = entryName(item)
-            local rarity = perkRarity(perks, name)
+            local rarity = perkRarity(perkInfo, name)
             if rarity and removeRarity[rarity:lower()] and not keep[tostring(name)] then
-                ids[#ids + 1] = item and item.ID or id
-                names[#names + 1] = tostring(name)
+                local itemId = type(item) == "table" and (item.ID or item.Tag) or id
+                if itemId ~= nil then
+                    ids[#ids + 1] = itemId
+                    names[#names + 1] = tostring(name)
+                end
             end
         end
         if #ids == 0 then return end
-        local remote = getRemote("GET")
-        if not remote then return end
-        local ok, result = pcall(function() return remote:InvokeServer("S_Equipment", "Delete", "Perks", ids) end)
-        if ok then
-            print(string.format("[TCFG] Delete perks: %d (%s) -> %s", #ids,
+        local ok, result = pcall(function()
+            return remote:InvokeServer("S_Equipment", "Delete", "Perks", ids)
+        end)
+        if ok and result ~= nil then
+            print(string.format("[TCFG] Sell/Delete perks: %d (%s) -> %s", #ids,
                 table.concat(names, ", "), tostring(result)))
         else
-            warn("[TCFG] Delete perks failed: " .. tostring(result))
+            warn("[TCFG] Sell/Delete perks failed: " .. tostring(result))
         end
     end
 
@@ -2103,7 +2190,7 @@
         if type(readfile) ~= "function" then return end
         local ok, saved = pcall(function() return HttpService:JSONDecode(readfile(goldFile)) end)
         if ok and type(saved) == "table" and saved.userId == player.UserId and saved.gameId == game.GameId then
-            for _, name in ipairs({"Canes", "Pumpkins"}) do
+            for _, name in ipairs({"Canes"}) do
                 local balance = type(saved.eventBalances) == "table" and saved.eventBalances[name]
                 if validBalance(balance) then goldLedger.eventBalances[name] = balance end
                 local match = type(saved.eventMatches) == "table" and saved.eventMatches[name]
@@ -2153,7 +2240,7 @@
     end
 
     local function captureLobbyGold(interface)
-        for _, name in ipairs({"Canes", "Pumpkins"}) do
+        for _, name in ipairs({"Canes"}) do
             local node = childPath(interface, {"Topbar", "Main", "Currencies", name, "Amount"})
             local balance = node and visible(node) and parseNumber(node.Text)
             if validBalance(balance) and balance ~= goldLedger.eventBalances[name] then
@@ -2201,6 +2288,16 @@
 
     local function cleanText(text)
         return (tostring(text):gsub("<[^>]*>", ""):gsub("_", " "):gsub("^%s+", ""):gsub("%s+$", ""))
+    end
+
+    -- Rewards bottom button text ("STARTING (5s)", "RETRY (1/5)", ...) is not an item.
+    local function isButtonLabel(name)
+        if type(name) ~= "string" then return false end
+        local text = cleanText(name):lower()
+        return text:match("^starting%s*%(") ~= nil
+            or text:match("^starting%s+in%s+%d") ~= nil
+            or text:match("^retry%s*%(") ~= nil
+            or text == "leave" or text == "modifiers"
     end
 
     local function textSnapshot(root)
@@ -2265,7 +2362,8 @@
         for _, node in ipairs(interface:GetDescendants()) do
             if node:IsA("TextLabel") and node.Name ~= "Quantity" then
                 local text = cleanText(node.Text)
-                if text ~= "" and text ~= "OBTAINED" and text ~= "STATS" and text ~= "MISSION COMPLETED" then
+                if text ~= "" and text ~= "OBTAINED" and text ~= "STATS" and text ~= "MISSION COMPLETED"
+                    and not isButtonLabel(text) then
                     name = text
                 end
             end
@@ -2293,6 +2391,7 @@
                     name = chooseTooltip(before, textSnapshot(root))
                         or legacyHoverName(root:FindFirstChild("Interface"))
                     if name and parseNumber(name) then name = nil end
+                    if name and isButtonLabel(name) then name = nil end
                 end)
                 fireHover(frame, "MouseLeave")
                 if ok and name then
@@ -2317,7 +2416,7 @@
         local module = storage:FindFirstChild("Items")
         if not module then return end
         local items = require(module)
-        for _, name in ipairs({"Gold", "Gems", "Canes", "Pumpkins"}) do
+        for _, name in ipairs({"Gold", "Gems", "Canes", "XP"}) do
             local entry = items[name]
             if type(entry) == "table" and entry.Image then
                 local id = tostring(entry.Image):match("(%d+)$")
@@ -2331,14 +2430,14 @@
             if text == "gold" then return "Gold" end
             if text == "gems" or text == "gem" then return "Gems" end
             if text == "canes" or text == "cane" then return "Canes" end
-            if text == "pumpkins" or text == "pumpkin" then return "Pumpkins" end
+            if text == "xp" then return "XP" end
         end
         local id = icon and icon.Image:match("(%d+)$")
         return id and currencyIcons[id]
     end
 
     local function snapshot(items)
-        local rows, keys, goldReward, gemsReward = {}, {}, nil, nil
+        local rows, keys, goldReward, gemsReward, xpReward = {}, {}, nil, nil, nil
         local eventRewards = {}
         for _, item in ipairs(items:GetChildren()) do
             if item:IsA("GuiObject") then
@@ -2350,22 +2449,35 @@
                     local name = item:GetAttribute("ItemName") or item:GetAttribute("RewardName")
                     local cached = hoverNames[item]
                     if (type(name) ~= "string" or name == "") and cached and cached.icon == (icon and icon.Image) then name = cached.name end
-                    name = currencyName(item, icon) or name
+                    local buttonLabel = isButtonLabel(name)
+                    if buttonLabel then name = nil end
+                    local resolved = currencyName(item, icon)
+                    if resolved then name, buttonLabel = resolved, false end
                     if type(name) ~= "string" or name == "" then name = "Chua ro ten [" .. item.Name .. "]" end
-                    local number = parseNumber(amount)
-                    if cleanText(name):lower() == "gold" and number then goldReward = (goldReward or 0) + number end
-                    if cleanText(name):lower() == "gems" and number then gemsReward = (gemsReward or 0) + number end
-                    if (name == "Canes" or name == "Pumpkins") and number then
-                        eventRewards[name] = (eventRewards[name] or 0) + number
-                    end
-                    rows[#rows + 1] = "+" .. (number and formatNumber(number) or tostring(amount)) .. " " .. formatItemName(name)
                     keys[#keys + 1] = item.Name .. ":" .. tostring(amount) .. ":" .. tostring(icon and icon.Image)
+                    if not buttonLabel then
+                        local lowerName = cleanText(name):lower()
+                        local number = parseNumber(amount)
+                        if lowerName == "gold" and number then goldReward = (goldReward or 0) + number end
+                        if lowerName == "gems" or lowerName == "gem" then
+                            if number then gemsReward = (gemsReward or 0) + number end
+                        end
+                        if lowerName == "xp" then
+                            if number then xpReward = (xpReward or 0) + number end
+                        elseif lowerName == "canes" or lowerName == "cane" then
+                            if number then eventRewards.Canes = (eventRewards.Canes or 0) + number end
+                        elseif lowerName == "pumpkins" or lowerName == "pumpkin" then
+                            -- Pumpkins were removed from webhook stats/drops.
+                        else
+                            rows[#rows + 1] = "+" .. (number and formatNumber(number) or tostring(amount)) .. " " .. formatItemName(name)
+                        end
+                    end
                 end
             end
         end
         table.sort(rows)
         table.sort(keys)
-        return rows, table.concat(keys, "|"), goldReward, gemsReward, eventRewards
+        return rows, table.concat(keys, "|"), goldReward, gemsReward, eventRewards, xpReward
     end
 
     -- Place IDs from Loading_Screen, scoped by universe (GameId).
@@ -2506,7 +2618,7 @@
         return "?"
     end
 
-    local function makeFields(interface, main, rows, goldSummary)
+    local function makeFields(interface, main, rows, goldSummary, matchXp, matchCanes)
         local goldBalance, gemBalance = nil, nil
         if watcher.balance then goldBalance, gemBalance = watcher.balance() end
         local function block(text)
@@ -2518,35 +2630,33 @@
             "Prestige: " .. rank,
             "Level: " .. getPlayerLevelText(),
             "Grade: " .. getPlayerGradeText(),
+            "XP: " .. (validBalance(matchXp) and formatNumber(matchXp) or "0"),
+            "Canes: " .. (validBalance(matchCanes) and formatNumber(matchCanes) or "0"),
             "Gems: " .. (type(gemBalance) == "number" and formatNumber(gemBalance) or "?"),
             "Gold: " .. (type(goldBalance) == "number" and formatNumber(goldBalance) or "?"),
         }, "\n")
-        for _, name in ipairs({"Canes", "Pumpkins"}) do
-            local balance = goldLedger.eventBalances[name]
-            playerStats = playerStats .. "\n" .. name .. ": " .. (validBalance(balance) and formatNumber(balance) or "?")
-        end
         local timeTaken = childPath(main, {"Info", "Main", "Stats", "Time_Taken", "Amount"})
         local missionStats = matchDetails() .. "\nTime Taken: "
             .. (timeTaken and timeTaken.Text ~= "" and cleanText(timeTaken.Text) or "?")
         local parts, length = {}, 0
         for _, row in ipairs(rows) do
-            if goldSummary and row:match("^%+[%d,]+ Gold$") then
-                row = goldSummary.goldLine or row
+            local haystack = row:lower()
+            if not haystack:find(" starting (", 1, true) and not haystack:find(" retry (", 1, true) then
+                if goldSummary and row:match("^%+[%d,]+ Gold$") then
+                    row = goldSummary.goldLine or row
+                end
+                if goldSummary and row:match("^%+[%d,]+ Gems$") then
+                    row = goldSummary.gemsLine or row
+                end
+                local amount, currency = row:match("^%+([%d,]+) (Gold)$")
+                if not amount then amount, currency = row:match("^%+([%d,]+) (Gems)$") end
+                if amount then row = currency .. ": " .. amount end
+                if length + #row + 1 > 850 then
+                    parts[#parts + 1] = "... danh sach da rut gon"
+                    break
+                end
+                parts[#parts + 1], length = row, length + #row + 1
             end
-            if goldSummary and row:match("^%+[%d,]+ Gems$") then
-                row = goldSummary.gemsLine or row
-            end
-            local amount, currency = row:match("^%+([%d,]+) (Gold)$")
-            if not amount then amount, currency = row:match("^%+([%d,]+) (Gems)$") end
-            if not amount then amount, currency = row:match("^%+([%d,]+) (Canes)$") end
-            if not amount then amount, currency = row:match("^%+([%d,]+) (Pumpkins)$") end
-            if not amount then amount, currency = row:match("^%+([%d,]+) ([Xx][Pp])$") end
-            if amount then row = currency:upper() == "XP" and ("XP: " .. amount) or (currency .. ": " .. amount) end
-            if length + #row + 1 > 850 then
-                parts[#parts + 1] = "... danh sach da rut gon"
-                break
-            end
-            parts[#parts + 1], length = row, length + #row + 1
         end
         return {
             {name = "User:", value = block(player.Name), inline = false},
@@ -2646,7 +2756,7 @@
     print("[WEBHOOK] Client da chay; cho ket thuc tran / Rewards.")
     task.spawn(function()
         local active, sent, fingerprint, changedAt, openedAt, hiddenAt
-        local matchId, matchBase, gemsBase, goldSummary
+        local matchId, matchBase, gemsBase, goldSummary, matchXp, matchCanes
         local attempts, nextTry, lastError = 0, 0, -10
         while env.AutoPrestigeRewardsWatcher == watcher do
             task.wait(0.1)
@@ -2677,7 +2787,8 @@
                 local items = childPath(main, {"Info", "Main", "Items"})
                 local state = childPath(main, {"Info", "State"})
                 if not items or not state or state.Text == "" then return end
-                local rows, key, earlyGold, earlyGems = snapshot(items)
+                local rows, key, earlyGold, earlyGems, earlyEvents, earlyXp = snapshot(items)
+                matchXp, matchCanes = earlyXp, earlyEvents.Canes
                 key = state.Text .. "|" .. key
                 if key ~= fingerprint then fingerprint, changedAt = key, now end
                 if now - openedAt < 0.4 or now - changedAt < 0.2 then return end
@@ -2702,8 +2813,9 @@
 
                 readHoverNames(items, main)
                 if env.AutoPrestigeRewardsWatcher ~= watcher or not visible(main) then return end
-                local currentKey, goldReward, gemsReward, eventRewards
-                rows, currentKey, goldReward, gemsReward, eventRewards = snapshot(items)
+                local currentKey, goldReward, gemsReward, eventRewards, xpReward
+                rows, currentKey, goldReward, gemsReward, eventRewards, xpReward = snapshot(items)
+                matchXp, matchCanes = xpReward, eventRewards.Canes
                 for name, reward in pairs(eventRewards) do
                     if validBalance(reward) and goldLedger.eventMatches[name] ~= matchId then
                         local balance = goldLedger.eventBalances[name]
@@ -2722,7 +2834,7 @@
                 if not app.webhook then sent = true; return end
                 watcher.readyMain = main
                 attempts = attempts + 1
-                local success, reason, delay = send(makeFields(interface, main, rows, goldSummary), state.Text, true)
+                local success, reason, delay = send(makeFields(interface, main, rows, goldSummary, matchXp, matchCanes), state.Text, true)
                 if success then
                     sent = true
                     print("[WEBHOOK] Da gui ket qua tran thanh cong (HTTP 2xx).")
@@ -3865,22 +3977,28 @@
         end
         local shop = require(ReplicatedStorage.Modules.Storage.Shop)
         local currency = TCFG.BoostPurchaseCurrency or "Gems"
-        local products = {
-            {index = 9, tag = "2x Gold Boost [2h]", cost = 13999, seconds = 7200},
-            {index = 8, tag = "2x Gold Boost [1h]", cost = 7999, seconds = 3600},
-            {index = 7, tag = "2x Gold Boost [30m]", cost = 4499, seconds = 1800},
-        }
-        for _, product in ipairs(products) do
-            local entry = shop["1_Boosts"] and shop["1_Boosts"][product.index]
-            if not (entry and entry.Tag == product.tag and entry.Currency == currency) then
-                potionUnavailable("Gold Boost product/currency changed in Shop (1_Boosts)")
-                return
+        local category = currency == "Canes" and "2_Boosts" or "1_Boosts"
+        local entries = shop[category]
+        local products = {}
+        if type(entries) == "table" then
+            for index, entry in pairs(entries) do
+                if type(entry) == "table" and entry.Currency == currency
+                    and type(entry.Tag) == "string"
+                    and entry.Tag:lower():find("gold boost", 1, true) then
+                    local hours = tonumber(entry.Tag:match("%[(%d+)h%]")) or 0
+                    local minutes = tonumber(entry.Tag:match("%[(%d+)m%]")) or 0
+                    local seconds = hours * 3600 + minutes * 60
+                    local cost = tonumber(entry.Cost)
+                    if seconds > 0 and cost and cost > 0 then
+                        products[#products + 1] = {index = index, tag = entry.Tag, cost = cost, seconds = seconds}
+                    end
+                end
             end
-            if currency == "Gems" and tonumber(entry.Cost) ~= product.cost then
-                potionUnavailable("Gold Boost price changed in Shop (1_Boosts)")
-                return
-            end
-            product.cost = tonumber(entry.Cost) or product.cost
+        end
+        table.sort(products, function(a, b) return a.seconds > b.seconds end)
+        if #products == 0 then
+            potionUnavailable("No Gold Boost for " .. currency .. " in Shop (" .. category .. ")")
+            return
         end
         local function getBalance()
             return getCurrencyBalance(player, currency)
@@ -3918,9 +4036,9 @@
             if not product then break end
             assert(timer(), "Potion timer lost; stopping purchases.")
             print("[AUTO PRESTIGE] Buying " .. product.tag .. " for " .. product.cost .. " " .. currency .. ".")
-            print("[AUTO PRESTIGE] Buy request: 1_Boosts[" .. product.index .. "] cost "
+            print("[AUTO PRESTIGE] Buy request: " .. category .. "[" .. product.index .. "] cost "
                 .. product.cost .. " | " .. currency .. " " .. balance)
-            local data = remote:InvokeServer("S_Market", "Buy", "1_Boosts", product.index, 1)
+            local data = remote:InvokeServer("S_Market", "Buy", category, product.index, 1)
             if type(data) ~= "table" then
                 error("Potion purchase refused (" .. currency .. " " .. balance .. ", server returned "
                     .. type(data) .. "); no retry.")
