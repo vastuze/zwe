@@ -70,7 +70,7 @@
         Boosts = {"2x Gold Boost [2h]", "2x XP Boost [2h]"},
         XPBoost = "2x XP Boost [2h]",
         XPBoostMaxPrestige = 3,
-        BoostPurchaseCurrency = "Canes", -- Chỉ "Gems" hoặc "Canes".
+        BoostPurchaseCurrency = "Canes", -- "Gems", "Canes" hoặc "Auto" (chọn loại rẻ hơn/đủ tiền, hết thì đổi sang loại kia).
 
         -- ClaimQuests nhận thưởng nhiệm vụ. AutoSkillTree dùng các nhánh và thứ tự ưu tiên bên dưới.
         ClaimQuests = true,
@@ -133,11 +133,24 @@
     TCFG.Slot = string.upper(tostring(TCFG.Slot or "A"))
     TCFG.Weapon = tostring(TCFG.Weapon or "Blades")
     TCFG.HoverMethod = "Tween"
-    TCFG.BoostPurchaseCurrency = tostring(TCFG.BoostPurchaseCurrency or "Gems")
-    local currencyAliases = {cane = "Canes", canes = "Canes", gems = "Gems", gem = "Gems"}
-    local chosenCurrency = currencyAliases[TCFG.BoostPurchaseCurrency:lower()] or "Gems"
-    TCFG.BoostPurchaseCurrency = chosenCurrency == "Canes" and "Canes" or "Gems"
-    TCFG.BoostCategory = TCFG.BoostPurchaseCurrency == "Canes" and "2_Boosts" or "1_Boosts"
+    TCFG.BoostPurchaseCurrency = tostring(TCFG.BoostPurchaseCurrency or "Auto")
+    local currencyAliases = {
+        cane = "Canes", canes = "Canes",
+        gem = "Gems", gems = "Gems",
+        auto = "Auto", both = "Auto", any = "Auto",
+    }
+    local chosenCurrency = currencyAliases[TCFG.BoostPurchaseCurrency:lower()] or "Auto"
+    TCFG.BoostPurchaseCurrency = chosenCurrency
+    TCFG.BoostCategory = chosenCurrency == "Canes" and "2_Boosts"
+        or chosenCurrency == "Gems" and "1_Boosts"
+        or nil
+    local BOOST_CATEGORY = {Gems = "1_Boosts", Canes = "2_Boosts"}
+    local BOOST_CURRENCIES = {"Gems", "Canes"}
+    local function boostCurrencyRank(currency)
+        local preferred = TCFG.BoostPurchaseCurrency
+        if preferred == "Canes" then return currency == "Canes" and 1 or 2 end
+        return currency == "Gems" and 1 or 2
+    end
     TCFG.AutoStartType = tostring(TCFG.AutoStartType or "Missions")
     TCFG.AutoStartMap = tostring(TCFG.AutoStartMap or "Shiganshina")
     TCFG.AutoStartObjective = tostring(TCFG.AutoStartObjective or "Breach")
@@ -1212,6 +1225,66 @@
         return text:find("xp", 1, true) ~= nil and text:find("boost", 1, true) ~= nil
     end
 
+    local function getMarketItems(remote)
+        local ok, _, items = pcall(function()
+            return remote:InvokeServer("S_Market", "Get")
+        end)
+        if ok and type(items) == "table" then return items end
+        return nil
+    end
+
+    local function getBoostCatalog(remote, category, marketItems)
+        local entries, priced = {}, false
+        local remoteEntries = type(marketItems) == "table" and marketItems[category] or nil
+        if type(remoteEntries) == "table" then
+            for index, entry in pairs(remoteEntries) do
+                if type(entry) == "table" and type(entry.Tag) == "string" then
+                    entries[index] = entry
+                    if type(entry.Cost) == "number" then priced = true end
+                end
+            end
+        end
+        if priced then return entries end
+        local ok, shop = pcall(require, ReplicatedStorage.Modules.Storage.Shop)
+        if ok and type(shop) == "table" and type(shop[category]) == "table" then
+            return shop[category]
+        end
+        return nil
+    end
+
+    local function findBoostEntry(shop, tag, balances)
+        local best
+        for _, currency in ipairs(BOOST_CURRENCIES) do
+            local category = BOOST_CATEGORY[currency]
+            local entries = type(shop) == "table" and shop[category] or nil
+            if type(entries) == "table" then
+                for index, entry in pairs(entries) do
+                    if type(entry) == "table" and entry.Tag == tag and entry.Currency == currency
+                        and type(entry.Cost) == "number" and balances[currency] >= entry.Cost then
+                        local candidate = {
+                            index = index, cost = entry.Cost, category = category, currency = currency,
+                        }
+                        local better = best == nil
+                        if best ~= nil then
+                            local preferred = TCFG.BoostPurchaseCurrency
+                            local candidatePreferred = preferred ~= "Auto" and candidate.currency == preferred
+                            local bestPreferred = preferred ~= "Auto" and best.currency == preferred
+                            if candidatePreferred ~= bestPreferred then
+                                better = candidatePreferred
+                            elseif candidate.cost ~= best.cost then
+                                better = candidate.cost < best.cost
+                            else
+                                better = boostCurrencyRank(candidate.currency) < boostCurrencyRank(best.currency)
+                            end
+                        end
+                        if better then best = candidate end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
     local function purchaseConfiguredBoosts(player)
         if not TCFG.AutoBoosts then return end
         local prestige = readGamePrestige(player)
@@ -1224,7 +1297,8 @@
             prestige = type(saved) == "table" and saved.rank or nil
         end
         local maxXpPrestige = TCFG.XPBoostMaxPrestige or 3
-        local xpAllowed = type(prestige) == "number" and prestige <= maxXpPrestige
+        -- Prestige chưa đọc được thì vẫn mua XP Boost; chỉ bỏ khi biết chắc đã vượt mốc.
+        local xpAllowed = type(prestige) ~= "number" or prestige <= maxXpPrestige
         local tags, seen, hasXpTag = {}, {}, false
         for _, wantedTag in ipairs(TCFG.Boosts) do
             local tag = tostring(wantedTag)
@@ -1237,16 +1311,22 @@
         local xpTag = tostring(TCFG.XPBoost or "2x XP Boost [2h]")
         if xpAllowed and not hasXpTag then tags[#tags + 1] = xpTag end
         if #tags == 0 then return end
-        local shop
-        pcall(function() shop = require(ReplicatedStorage.Modules.Storage.Shop) end)
-        local currency = TCFG.BoostPurchaseCurrency
-        local category = currency == "Canes" and "2_Boosts" or "1_Boosts"
-        local entries = type(shop) == "table" and shop[category] or nil
-        if type(entries) ~= "table" then return end
         local remote = getRemote("GET")
         if not remote then return end
-        local balance = getCurrencyBalance(player, currency)
-        if type(balance) ~= "number" then return end
+        local marketItems = getMarketItems(remote)
+        local shop, haveCatalog = {}, false
+        for _, currency in ipairs(BOOST_CURRENCIES) do
+            local category = BOOST_CATEGORY[currency]
+            shop[category] = getBoostCatalog(remote, category, marketItems)
+            if type(shop[category]) == "table" then haveCatalog = true end
+        end
+        if not haveCatalog then return end
+        local balances = {}
+        for _, currency in ipairs(BOOST_CURRENCIES) do
+            local amount = getCurrencyBalance(player, currency)
+            balances[currency] = type(amount) == "number" and amount or 0
+        end
+        if balances.Gems <= 0 and balances.Canes <= 0 then return end
         for _, tag in ipairs(tags) do
             local lower = tag:lower()
             local isXp = isXpBoostTag(tag)
@@ -1261,21 +1341,47 @@
                 if type(active) == "number" and active > 0 then
                     print("[TCFG] Boost already active: " .. tag .. " (" .. math.floor(active) .. "s).")
                 else
-                    for index, entry in pairs(entries) do
-                        if type(entry) == "table" and entry.Tag == tag and entry.Currency == currency
-                            and type(entry.Cost) == "number" and balance >= entry.Cost then
-                            local ok, data = pcall(function()
-                                return remote:InvokeServer("S_Market", "Buy", category, index, 1)
-                            end)
-                            if ok and type(data) == "table" then
-                                local slot = data.Slots and data.Slots[data.Current_Slot]
-                                local remaining = slot and slot.Currency and slot.Currency[currency]
-                                balance = type(remaining) == "number" and remaining or (balance - entry.Cost)
-                                pcall(function() remote:InvokeServer("S_Inventory", "Item", tag) end)
-                                print("[TCFG] Bought/used boost: " .. tag .. " (" .. category .. ")")
+                    local entry = findBoostEntry(shop, tag, balances)
+                    if entry then
+                        local ok, data = pcall(function()
+                            return remote:InvokeServer("S_Market", "Buy", entry.category, entry.index, 1)
+                        end)
+                        if ok and type(data) == "table" then
+                            local slot = data.Slots
+                                and (data.Slots[data.Current_Slot] or data.Slots[tostring(data.Current_Slot)])
+                            local remaining = slot and slot.Currency and slot.Currency[entry.currency]
+                            balances[entry.currency] = type(remaining) == "number" and remaining
+                                or (balances[entry.currency] - entry.cost)
+                            local before = timerKey and boostTimerSeconds(player, timerKey) or nil
+                            pcall(function() remote:InvokeServer("S_Inventory", "Item", tag) end)
+                            local confirmed = true
+                            if timerKey then
+                                confirmed = false
+                                local deadline = os.clock() + 5
+                                repeat
+                                    local after = boostTimerSeconds(player, timerKey)
+                                    if type(after) == "number" and after > (before or 0) + 30 then
+                                        confirmed = true
+                                        break
+                                    end
+                                    task.wait(0.25)
+                                until os.clock() >= deadline
                             end
-                            break
+                            if timerKey == "Gold" and confirmed then
+                                local boostEnv = type(getgenv) == "function" and getgenv() or _G
+                                boostEnv.AutoPrestigeGoldPotionUsed = true
+                            end
+                            print("[TCFG] Bought/used boost: " .. tag .. " (" .. entry.category
+                                .. ", " .. entry.currency .. " " .. entry.cost .. ", left "
+                                .. tostring(balances[entry.currency]) .. ")"
+                                .. (confirmed and "" or " - use not confirmed"))
+                        else
+                            warn("[TCFG] Buy boost refused: " .. tag .. " (" .. entry.currency
+                                .. " " .. tostring(balances[entry.currency]) .. ")")
                         end
+                    else
+                        print("[TCFG] Skip boost " .. tag .. ": not enough Gems/Canes (Gems "
+                            .. tostring(balances.Gems) .. ", Canes " .. tostring(balances.Canes) .. ").")
                     end
                 end
             end
@@ -3989,13 +4095,27 @@
         print("[POTION] " .. reason .. "; farming without a Gold Boost.")
     end
 
-    local function chooseGoldPotion(balance, products, remainingSeconds)
+    local function chooseGoldPotion(balances, products, remainingSeconds)
         if remainingSeconds <= 0 then return nil end
+        local bestFit, smallest
         for _, product in ipairs(products) do
-            if balance >= product.cost and product.seconds <= remainingSeconds then return product end
+            local balance = balances[product.currency]
+            if type(balance) == "number" and balance >= product.cost then
+                if product.seconds <= remainingSeconds
+                    and (bestFit == nil or product.seconds > bestFit.seconds
+                        or (product.seconds == bestFit.seconds and product.cost < bestFit.cost)
+                        or (product.seconds == bestFit.seconds and product.cost == bestFit.cost
+                            and boostCurrencyRank(product.currency) < boostCurrencyRank(bestFit.currency))) then
+                    bestFit = product
+                end
+                if smallest == nil or product.seconds < smallest.seconds
+                    or (product.seconds == smallest.seconds and product.cost < smallest.cost) then
+                    smallest = product
+                end
+            end
         end
-        local smallest = products[#products]
-        if smallest and remainingSeconds < smallest.seconds and balance >= smallest.cost then return smallest end
+        if bestFit then return bestFit end
+        if smallest and remainingSeconds < smallest.seconds then return smallest end
     end
 
     local function purchaseGoldPotion(player)
@@ -4027,42 +4147,47 @@
             print("[AUTO PRESTIGE] Gold Potion target already met. Remaining seconds: " .. initial)
             return true
         end
-        local shop = require(ReplicatedStorage.Modules.Storage.Shop)
-        local currency = TCFG.BoostPurchaseCurrency or "Gems"
-        local category = currency == "Canes" and "2_Boosts" or "1_Boosts"
-        local entries = shop[category]
+        local remote = awaitPath(ReplicatedStorage, {"Assets", "Remotes", "GET"})
+        local marketItems = getMarketItems(remote)
+        local shop = {}
         local products = {}
-        if type(entries) == "table" then
-            for index, entry in pairs(entries) do
-                if type(entry) == "table" and entry.Currency == currency
-                    and type(entry.Tag) == "string"
-                    and entry.Tag:lower():find("gold boost", 1, true) then
-                    local hours = tonumber(entry.Tag:match("%[(%d+)h%]")) or 0
-                    local minutes = tonumber(entry.Tag:match("%[(%d+)m%]")) or 0
-                    local seconds = hours * 3600 + minutes * 60
-                    local cost = tonumber(entry.Cost)
-                    if seconds > 0 and cost and cost > 0 then
-                        products[#products + 1] = {index = index, tag = entry.Tag, cost = cost, seconds = seconds}
+        for _, currency in ipairs(BOOST_CURRENCIES) do
+            local category = BOOST_CATEGORY[currency]
+            shop[category] = getBoostCatalog(remote, category, marketItems)
+            local entries = shop[category]
+            if type(entries) == "table" then
+                for index, entry in pairs(entries) do
+                    if type(entry) == "table" and entry.Currency == currency
+                        and type(entry.Tag) == "string"
+                        and entry.Tag:lower():find("gold boost", 1, true) then
+                        local hours = tonumber(entry.Tag:match("%[(%d+)h%]")) or 0
+                        local minutes = tonumber(entry.Tag:match("%[(%d+)m%]")) or 0
+                        local seconds = hours * 3600 + minutes * 60
+                        local cost = tonumber(entry.Cost)
+                        if seconds > 0 and cost and cost > 0 then
+                            products[#products + 1] = {
+                                index = index, tag = entry.Tag, cost = cost, seconds = seconds,
+                                currency = currency, category = category,
+                            }
+                        end
                     end
                 end
             end
         end
-        table.sort(products, function(a, b) return a.seconds > b.seconds end)
+        table.sort(products, function(a, b)
+            if a.seconds ~= b.seconds then return a.seconds > b.seconds end
+            return a.cost < b.cost
+        end)
         if #products == 0 then
-            potionUnavailable("No Gold Boost for " .. currency .. " in Shop (" .. category .. ")")
+            potionUnavailable("No Gold Boost for Gems/Canes in Shop")
             return
         end
-        local function getBalance()
-            return getCurrencyBalance(player, currency)
+        local balances = {}
+        for _, currency in ipairs(BOOST_CURRENCIES) do
+            local amount = getCurrencyBalance(player, currency)
+            balances[currency] = type(amount) == "number" and amount or 0
         end
-
-        local balance = getBalance()
-        if not (balance and balance >= 0 and balance < math.huge) then
-            potionUnavailable("Exact " .. currency .. " balance unavailable")
-            return
-        end
-        print("[POTION] " .. currency .. " available: " .. balance)
-        local remote = awaitPath(ReplicatedStorage, {"Assets", "Remotes", "GET"})
+        print("[POTION] Gems available: " .. balances.Gems .. " | Canes available: " .. balances.Canes)
         -- Recheck after UI transitions in case a potion was activated meanwhile.
         local current = timer()
         if not current then
@@ -4071,35 +4196,42 @@
         end
         -- Ignore ten seconds of countdown drift; never buy another whole potion for that alone.
         if current >= targetSeconds - 10 then return true end
-        local minCost = products[#products].cost or 4499
-        if balance < minCost then
-            potionUnavailable("Not enough " .. currency .. " (" .. balance .. " < " .. minCost .. ")")
+        local affordable = false
+        for _, product in ipairs(products) do
+            if balances[product.currency] >= product.cost then affordable = true break end
+        end
+        if not affordable then
+            potionUnavailable("Not enough Gems/Canes (Gems " .. balances.Gems
+                .. ", Canes " .. balances.Canes .. ")")
             return
         end
         local remainingSeconds = math.ceil((targetSeconds - current - 10) / 1800) * 1800
-        local limit = math.min(math.floor(balance / minCost), math.ceil(remainingSeconds / 1800))
+        local limit = math.max(1, math.ceil(remainingSeconds / 1800))
         for _ = 1, limit do
             local live = timer()
             assert(live, "Potion timer lost; stopping purchases.")
             if live >= targetSeconds - 10 then break end
             remainingSeconds = math.min(remainingSeconds,
                 math.ceil((targetSeconds - live - 10) / 1800) * 1800)
-            local product = chooseGoldPotion(balance, products, remainingSeconds)
+            local product = chooseGoldPotion(balances, products, remainingSeconds)
             if not product then break end
             assert(timer(), "Potion timer lost; stopping purchases.")
+            local currency = product.currency
+            local balance = balances[currency]
             print("[AUTO PRESTIGE] Buying " .. product.tag .. " for " .. product.cost .. " " .. currency .. ".")
-            print("[AUTO PRESTIGE] Buy request: " .. category .. "[" .. product.index .. "] cost "
+            print("[AUTO PRESTIGE] Buy request: " .. product.category .. "[" .. product.index .. "] cost "
                 .. product.cost .. " | " .. currency .. " " .. balance)
-            local data = remote:InvokeServer("S_Market", "Buy", category, product.index, 1)
+            local data = remote:InvokeServer("S_Market", "Buy", product.category, product.index, 1)
             if type(data) ~= "table" then
                 error("Potion purchase refused (" .. currency .. " " .. balance .. ", server returned "
                     .. type(data) .. "); no retry.")
             end
-            local slot = data.Slots and data.Slots[data.Current_Slot]
+            local slot = data.Slots
+                and (data.Slots[data.Current_Slot] or data.Slots[tostring(data.Current_Slot)])
             local remaining = slot and slot.Currency and slot.Currency[currency]
-            if type(remaining) ~= "number" then remaining = getBalance() end
+            if type(remaining) ~= "number" then remaining = getCurrencyBalance(player, currency) end
             if type(remaining) ~= "number" then remaining = balance - product.cost end
-            balance = remaining
+            balances[currency] = remaining
             -- Subtract purchased duration so countdown during requests cannot trigger extra purchases.
             remainingSeconds = remainingSeconds - product.seconds
             local before = timer()
@@ -4113,11 +4245,11 @@
             -- return to Lobby when the timer reaches zero, even if it expired on join.
             local boostEnv = type(getgenv) == "function" and getgenv() or _G
             boostEnv.AutoPrestigeGoldPotionUsed = true
-            print("[AUTO PRESTIGE] Potion confirmed; " .. currency .. ": " .. balance .. " | Timer: " .. tostring(timer()))
+            print("[AUTO PRESTIGE] Potion confirmed; " .. currency .. ": " .. remaining .. " | Timer: " .. tostring(timer()))
             local seconds = math.floor(timer())
             sendLobbyResult("GOLD POTION USED", {
                 {name = "Potion", value = product.tag, inline = true},
-                {name = currency .. " remaining", value = tostring(balance), inline = true},
+                {name = currency .. " remaining", value = tostring(remaining), inline = true},
                 {name = "Remaining Time", value = string.format("%02d:%02d:%02d",
                     math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60), inline = true},
             })
@@ -4125,11 +4257,12 @@
         end
         local final = timer()
         if final and final >= targetSeconds - 10 then
-            print("[POTION] Target reached: " .. final .. "s | " .. currency .. ": " .. balance)
+            print("[POTION] Target reached: " .. final .. "s | Gems: " .. balances.Gems .. " | Canes: " .. balances.Canes)
             return true
         end
         warn("[POTION] Target NOT reached: remaining=" .. tostring(final) .. "s / " .. targetSeconds
-            .. "s | " .. currency .. "=" .. balance .. "; continuing farm without claiming success.")
+            .. "s | Gems=" .. balances.Gems .. " Canes=" .. balances.Canes
+            .. "; continuing farm without claiming success.")
     end
 
     -- The potion step is optional: never block the mission on a failed purchase, and
