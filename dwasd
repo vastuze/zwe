@@ -994,7 +994,7 @@
             end
 
             local ok, data = pcall(function()
-                return Event:InvokeServer("S_Equipment", "Upgrade", statsList)
+                return Event:InvokeServer("Equipment", "Upgrade", statsList)
             end)
             if not ok or type(data) ~= "table" then break end
 
@@ -1131,7 +1131,7 @@
             local key = tostring(id)
             local def = type(skills) == "table" and skills[key] or nil
             local label = def and (key .. " (" .. tostring(def.Tag) .. ")") or key
-            local packed = table.pack(pcall(function() return Event:InvokeServer("S_Equipment", "Unlock", {key}) end))
+            local packed = table.pack(pcall(function() return Event:InvokeServer("Equipment", "Unlock", {key}) end))
             if not packed[1] then
                 errors = errors + 1
                 warn("[SKILL] Unlock " .. label .. " errored: " .. tostring(packed[2]))
@@ -1392,7 +1392,7 @@
         if not TCFG.EquipWeapon then return end
         local remote = getRemote("GET")
         if not remote then return end
-        local ok, result = pcall(function() return remote:InvokeServer("S_Equipment", "Weapon", TCFG.Weapon) end)
+        local ok, result = pcall(function() return remote:InvokeServer("Equipment", "Weapon", TCFG.Weapon) end)
         if ok then
             print("[TCFG] Equip weapon: " .. TCFG.Weapon .. " -> " .. tostring(result))
         else
@@ -1447,7 +1447,8 @@
             local name = entryName(item)
             local rarity = perkRarity(perkInfo, name)
             if rarity and removeRarity[rarity:lower()] and not keep[tostring(name)] then
-                local itemId = type(item) == "table" and (item.ID or item.Tag) or id
+                local itemId = id
+                if itemId == nil and type(item) == "table" then itemId = item.ID or item.Tag end
                 if itemId ~= nil then
                     ids[#ids + 1] = itemId
                     names[#names + 1] = tostring(name)
@@ -1456,7 +1457,7 @@
         end
         if #ids == 0 then return end
         local ok, result = pcall(function()
-            return remote:InvokeServer("S_Equipment", "Delete", "Perks", ids)
+            return remote:InvokeServer("Equipment", "Delete", "Perks", ids)
         end)
         if ok and result ~= nil then
             print(string.format("[TCFG] Sell/Delete perks: %d (%s) -> %s", #ids,
@@ -1468,12 +1469,12 @@
 
     local function invokePerkState(remote, action, name, id)
         local ok, result = pcall(function()
-            return remote:InvokeServer("S_Equipment", "State", "Perks", action, name)
+            return remote:InvokeServer("Equipment", "State", "Perks", action, name)
         end)
         if ok and result ~= nil then return true end
         if id ~= nil and tostring(id) ~= tostring(name) then
             ok, result = pcall(function()
-                return remote:InvokeServer("S_Equipment", "State", "Perks", action, id)
+                return remote:InvokeServer("Equipment", "State", "Perks", action, id)
             end)
             if ok and result ~= nil then return true end
         end
@@ -2126,7 +2127,7 @@
             talentList = rolledIDs
         else
             local okRoll, rolled = pcall(function()
-                return Event:InvokeServer("S_Equipment", "Talents")
+                return Event:InvokeServer("Equipment", "Talents")
             end)
             if okRoll and type(rolled) == "table" and #rolled > 0 then
                 talentList = rolled
@@ -2170,7 +2171,7 @@
 
         print(string.format("[AUTO PRESTIGE] Thử 1: Boosts = '%s' | Talents = '%s'", selection.Boosts, selection.Talents))
         local ok, finalData, skillPoints, rankId = pcall(function()
-            return Event:InvokeServer("S_Equipment", "Prestige", selection)
+            return Event:InvokeServer("Equipment", "Prestige", selection)
         end)
 
         -- Dự phòng 2: server nhận ID thay vì Tag
@@ -2178,7 +2179,7 @@
             selection.Talents = picked.ID
             print("[AUTO PRESTIGE] Thử 2: Talents = ID '" .. selection.Talents .. "'")
             ok, finalData, skillPoints, rankId = pcall(function()
-                return Event:InvokeServer("S_Equipment", "Prestige", selection)
+                return Event:InvokeServer("Equipment", "Prestige", selection)
             end)
         end
 
@@ -2188,13 +2189,13 @@
             selection.Talents = picked.Tag
             print("[AUTO PRESTIGE] Thử 3: Boosts = '1' | Talents = '" .. selection.Talents .. "'")
             ok, finalData, skillPoints, rankId = pcall(function()
-                return Event:InvokeServer("S_Equipment", "Prestige", selection)
+                return Event:InvokeServer("Equipment", "Prestige", selection)
             end)
             if ok and finalData == nil then
                 selection.Talents = picked.ID
                 print("[AUTO PRESTIGE] Thử 4: Boosts = '1' | Talents = ID '" .. selection.Talents .. "'")
                 ok, finalData, skillPoints, rankId = pcall(function()
-                    return Event:InvokeServer("S_Equipment", "Prestige", selection)
+                    return Event:InvokeServer("Equipment", "Prestige", selection)
                 end)
             end
         end
