@@ -49,7 +49,7 @@
         AutoStartMap = "Shiganshina",
         AutoStartObjective = "Breach",
         AutoStartDifficulty = "Hardest",
-        AutoStartModifiers = {"No Perks", "No Skills", "No Memories", "Nightmare", "Oddball", "Injury Prone", "Chronic Injuries", "Glass Cannon", "Time Trial", "Fog",},
+        AutoStartModifiers = {"No Perks", "No Skills", "No Memories", "Nightmare", "Oddball", "Injury Prone", "Chronic Injuries", "Glass Cannon", "Time Trial", "Fog", "Evolution",},
 
         AutoSpearQuests = false, -- Gửi cập nhật nhiệm vụ spear tower định kỳ trong mission.
 
