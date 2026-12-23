@@ -70,7 +70,7 @@
         Boosts = {"2x Gold Boost [2h]", "2x XP Boost [2h]"},
         XPBoost = "2x XP Boost [2h]",
         XPBoostMaxPrestige = 3,
-        BoostPurchaseCurrency = "Auto", -- "Gems", "Canes" hoặc "Auto" (chọn loại rẻ hơn/đủ tiền, hết thì đổi sang loại kia).
+        BoostPurchaseCurrency = "Canes", -- "Gems", "Canes" hoặc "Auto" (chọn loại rẻ hơn/đủ tiền, hết thì đổi sang loại kia).
 
         -- ClaimQuests nhận thưởng nhiệm vụ. AutoSkillTree dùng các nhánh và thứ tự ưu tiên bên dưới.
         ClaimQuests = true,
@@ -956,65 +956,100 @@
         local Event = remotes and remotes:FindFirstChild("GET")
         if not Event then
             warn("[AUTO PRESTIGE] GET Remote not found for upgradeAll.")
-            return nil, nil
+            return nil, nil, 0
         end
 
-        local statsList = {
-            "Blade_Durability",
-            "ODM_Gas",
-            "ODM_Range",
-            "ODM_Control",
-            "ODM_Speed",
-            "Crit_Damage",
-            "Crit_Chance",
-            "ODM_Damage"
-        }
+        local liveData = readLiveData(player)
+        local liveSlot = liveData and liveData.Slots and liveData.Current_Slot
+            and (liveData.Slots[liveData.Current_Slot] or liveData.Slots[tostring(liveData.Current_Slot)])
+        local weapon = (liveData and liveData.Weapon) or (liveSlot and liveSlot.Weapon) or TCFG.Weapon or "Blades"
+        if weapon ~= "Spears" then weapon = "Blades" end
 
-        print("[AUTO PRESTIGE] Upgrading equipment 100% via Remote (no click)...")
+        local statsList
+        if weapon == "Spears" then
+            statsList = {"TS_Damage", "TS_Speed", "TS_Control", "TS_Range", "TS_Gas", "Blast_Radius", "Crit_Damage", "Crit_Chance"}
+        else
+            statsList = {"ODM_Damage", "ODM_Speed", "ODM_Control", "ODM_Gas", "ODM_Range", "Blade_Durability", "Crit_Damage", "Crit_Chance"}
+        end
+        local baseStats = {}
+        for i = 1, #statsList do baseStats[i] = statsList[i] end
+
+        local function findUpTable(root)
+            if type(root) ~= "table" then return nil end
+            if type(root.Upgrades) == "table" then
+                local up = root.Upgrades
+                return up[weapon] or up.Blades or up.Spears
+            end
+            if type(root[weapon]) == "table" then return root[weapon] end
+            if type(root.Blades) == "table" or type(root.Spears) == "table" then
+                return root[weapon] or root.Blades or root.Spears
+            end
+            return root
+        end
+
+        local upgrades = (liveData and liveData.Upgrades) or (liveSlot and liveSlot.Upgrades)
+        local gold = liveData and (liveData.Gold
+            or (liveData.Currency and liveData.Currency.Gold)
+            or (liveData.Currencies and liveData.Currencies.Gold))
+
+        print("[AUTO PRESTIGE] Upgrading equipment via Remote (Upgrade all)...")
 
         local totalUpgrades = 0
-        local lastData = nil
-        local previousGold
-        local previousSignature
+        local previousSignature = nil
 
-        -- Mỗi remote request gửi TOÀN BỘ 8 chỉ số một lần; không click/không chờ animation.
-        -- Lặp lại chỉ khi server thật sự trả về thay đổi dữ liệu.
-        for i = 1, 120 do
-            if lastData then
-                local slot = lastData.Slots and lastData.Current_Slot
-                    and (lastData.Slots[lastData.Current_Slot] or lastData.Slots[tostring(lastData.Current_Slot)])
-                local weapon = lastData.Weapon or (slot and slot.Weapon) or "Blades"
-                local upTable = (lastData.Upgrades and (lastData.Upgrades[weapon] or lastData.Upgrades.Blades or lastData.Upgrades.Spears))
-                    or (slot and slot.Upgrades and (slot.Upgrades[weapon] or slot.Upgrades.Blades or slot.Upgrades.Spears))
-                if upTable then
-                    table.sort(statsList, function(a, b)
-                        return (tonumber(upTable[a]) or 0) < (tonumber(upTable[b]) or 0)
-                    end)
-                end
+        for i = 1, 300 do
+            local curTable = findUpTable(upgrades)
+            if type(curTable) == "table" then
+                table.sort(statsList, function(a, b)
+                    return (tonumber(curTable[a]) or 0) < (tonumber(curTable[b]) or 0)
+                end)
             end
 
-            local ok, data = pcall(function()
+            local ok, result, changes = pcall(function()
                 return Event:InvokeServer("Equipment", "Upgrade", statsList)
             end)
-            if not ok or type(data) ~= "table" then break end
-
-            local slot = data.Slots and data.Current_Slot
-                and (data.Slots[data.Current_Slot] or data.Slots[tostring(data.Current_Slot)])
-            local currency = data.Currency or (slot and slot.Currency)
-            local serverGold = tonumber(data.Gold or (currency and currency.Gold))
-            local signatureParts = {}
-            local weapon = data.Weapon or (slot and slot.Weapon) or "Blades"
-            local upTable = (data.Upgrades and (data.Upgrades[weapon] or data.Upgrades.Blades or data.Upgrades.Spears))
-                or (slot and slot.Upgrades and (slot.Upgrades[weapon] or slot.Upgrades.Blades or slot.Upgrades.Spears))
-            for _, stat in ipairs(statsList) do signatureParts[#signatureParts + 1] = tostring(upTable and upTable[stat] or "?") end
-            local signature = table.concat(signatureParts, "|")
-            if signature == previousSignature and serverGold == previousGold then break end
-            previousSignature, previousGold = signature, serverGold
-            lastData = data
-            totalUpgrades = totalUpgrades + 1
-            if serverGold then
-                print(string.format("[AUTO PRESTIGE] Upgrade all round %d -> Gold server: %s", totalUpgrades, tostring(serverGold)))
+            if not ok then
+                warn("[AUTO PRESTIGE] Upgrade remote error: " .. tostring(result))
+                break
             end
+            if result == nil then
+                -- Server returned nothing: not enough Gold or everything maxed.
+                break
+            end
+
+            if type(result) == "table" then
+                upgrades = result.Upgrades or result
+                local cur = result.Currency or (result.Slots and result.Current_Slot
+                    and (result.Slots[result.Current_Slot] or result.Slots[tostring(result.Current_Slot)])
+                    and (result.Slots[result.Current_Slot] or result.Slots[tostring(result.Current_Slot)]).Currency)
+                if type(result.Gold) == "number" then gold = result.Gold
+                elseif type(cur) == "table" and type(cur.Gold) == "number" then gold = cur.Gold end
+            end
+            if type(changes) == "table" and type(changes.Gold) == "number" then
+                gold = changes.Gold
+            elseif type(changes) == "number" then
+                gold = changes
+            end
+
+            local upTable = findUpTable(upgrades)
+            if type(upTable) ~= "table" then break end
+
+            local parts = {}
+            local allMax = true
+            local maxLevel = (values and values.Maximum_Upgrades) or 15
+            for _, stat in ipairs(baseStats) do
+                local lvl = tonumber(upTable[stat]) or 0
+                parts[#parts + 1] = tostring(lvl)
+                if lvl < maxLevel then allMax = false end
+            end
+            local signature = table.concat(parts, "|")
+            if signature == previousSignature then break end
+            previousSignature = signature
+            totalUpgrades = totalUpgrades + 1
+            print(string.format("[AUTO PRESTIGE] Upgrade all round %d -> %s | Gold: %s",
+                totalUpgrades, signature, tostring(gold or "?")))
+            if allMax then break end
+            task.wait(0.05)
         end
 
         if totalUpgrades > 0 then
@@ -1024,84 +1059,66 @@
         end
 
         local newPotential = nil
-
-        -- Cập nhật lại giao diện Topbar & Title trên màn hình của game
-        if lastData then
-            -- 1. Tính toán Potential trực tiếp từ cấp độ 8 chỉ số của serverData
-            local weapon = lastData.Weapon or (lastData.Slots and lastData.Current_Slot and lastData.Slots[lastData.Current_Slot] and lastData.Slots[lastData.Current_Slot].Weapon) or "Blades"
-            local upTable = (lastData.Upgrades and (lastData.Upgrades[weapon] or lastData.Upgrades["Blades"] or lastData.Upgrades["Spears"]))
-                or (lastData.Slots and lastData.Current_Slot and lastData.Slots[lastData.Current_Slot] and lastData.Slots[lastData.Current_Slot].Upgrades and (lastData.Slots[lastData.Current_Slot].Upgrades[weapon] or lastData.Slots[lastData.Current_Slot].Upgrades["Blades"]))
-            if upTable then
-                local minLvl = 15
-                local found = false
-                for _, stat in ipairs(statsList) do
-                    if upTable[stat] ~= nil then
-                        found = true
-                        local lvl = tonumber(upTable[stat]) or 0
-                        if lvl < minLvl then minLvl = lvl end
-                    end
-                end
-                if found then
-                    newPotential = minLvl
-                    print(string.format("[AUTO PRESTIGE] Potential tinh tu 8 chi so: %d -> [%s GRADE]", newPotential, values.Pot_Tags[newPotential] or "?"))
+        local lastTable = findUpTable(upgrades)
+        if type(lastTable) == "table" then
+            local minLvl, found = nil, false
+            for _, stat in ipairs(baseStats) do
+                local lvl = tonumber(lastTable[stat])
+                if lvl ~= nil then
+                    found = true
+                    if not minLvl or lvl < minLvl then minLvl = lvl end
                 end
             end
-
-            -- 2. Thử gọi Shared.Get_Potential nếu chưa có
-            if not newPotential then
-                pcall(function()
-                    local SharedModule = ReplicatedStorage:FindFirstChild("Modules")
-                        and ReplicatedStorage.Modules:FindFirstChild("Shared")
-                        and ReplicatedStorage.Modules.Shared:FindFirstChild("Shared")
-                    if SharedModule then
-                        local Shared = require(SharedModule)
-                        local pot = Shared.Get_Potential(nil, player, lastData)
-                        if type(pot) == "number" then newPotential = pot end
-                    end
-                end)
+            if found then
+                newPotential = minLvl
+                print(string.format("[AUTO PRESTIGE] Potential tinh tu 8 chi so: %d -> [%s GRADE]",
+                    newPotential, (values and values.Pot_Tags and values.Pot_Tags[newPotential]) or "?"))
             end
+        end
 
-            -- 3. Cập nhật số dư vàng thực tế sau khi nâng cấp vào file rewards_gold
-            local remainingGold = lastData.Gold
-                or (lastData.Currency and type(lastData.Currency.Gold) == "number" and lastData.Currency.Gold)
-                or (lastData.Slots and lastData.Current_Slot and lastData.Slots[lastData.Current_Slot] and lastData.Slots[lastData.Current_Slot].Currency and lastData.Slots[lastData.Current_Slot].Currency.Gold)
-            if type(remainingGold) == "number" and type(writefile) == "function" then
-                pcall(function()
-                    local goldFile = "rewards_gold_" .. tostring(game.GameId) .. "_" .. tostring(player.UserId) .. ".json"
-                    local gData = {
-                        userId = player.UserId,
-                        gameId = game.GameId,
-                        balance = remainingGold,
-                        gems = lastData.Gems or (lastData.Currency and lastData.Currency.Gems)
-                    }
-                    writefile(goldFile, game:GetService("HttpService"):JSONEncode(gData))
-                    print(string.format("[AUTO PRESTIGE] Da cap nhat so du Vang sau khi nang cap: %s", tostring(remainingGold)))
-                end)
-            end
+        local lastData = {
+            Upgrades = (type(upgrades) == "table" and upgrades.Upgrades) or upgrades,
+            Weapon = weapon,
+            Gold = gold,
+            Currency = { Gold = gold },
+        }
+        if liveData and liveData.Progression then lastData.Progression = liveData.Progression end
+        if liveData and liveData.Gems then lastData.Gems = liveData.Gems end
 
-            -- 4. Cập nhật UI Topbar & Equipment Title
+        if type(gold) == "number" and type(writefile) == "function" then
             pcall(function()
-                local TopbarModule = ReplicatedStorage:FindFirstChild("Modules") 
-                    and ReplicatedStorage.Modules:FindFirstChild("User Interface")
-                    and ReplicatedStorage.Modules["User Interface"]:FindFirstChild("Topbar")
-                if TopbarModule then
-                    local Topbar = require(TopbarModule)
-                    if Topbar and Topbar.Refresh then
-                        Topbar.Refresh(player, lastData)
-                    end
-                end
-
-                if newPotential and values.Pot_Tags[newPotential] then
-                    local gradeTag = values.Pot_Tags[newPotential]
-                    print(string.format("[AUTO PRESTIGE] Current Grade after upgrade: [%s GRADE]", gradeTag))
-
-                    local title = findPath(equipment, {"Categories", "Upgrades", "Main", "Title"})
-                    if title then
-                        title.Text = "UPGRADES [" .. gradeTag .. " GRADE]"
-                    end
-                end
+                local goldFile = "rewards_gold_" .. tostring(game.GameId) .. "_" .. tostring(player.UserId) .. ".json"
+                local gData = {
+                    userId = player.UserId,
+                    gameId = game.GameId,
+                    balance = gold,
+                    gems = lastData.Gems or (liveData and liveData.Currency and liveData.Currency.Gems),
+                }
+                writefile(goldFile, game:GetService("HttpService"):JSONEncode(gData))
+                print(string.format("[AUTO PRESTIGE] Da cap nhat so du Vang sau khi nang cap: %s", tostring(gold)))
             end)
         end
+
+        pcall(function()
+            local TopbarModule = ReplicatedStorage:FindFirstChild("Modules")
+                and ReplicatedStorage.Modules:FindFirstChild("User Interface")
+                and ReplicatedStorage.Modules["User Interface"]:FindFirstChild("Topbar")
+            if TopbarModule then
+                local Topbar = require(TopbarModule)
+                if Topbar and Topbar.Refresh then
+                    Topbar.Refresh(player, lastData)
+                end
+            end
+
+            if newPotential and values and values.Pot_Tags and values.Pot_Tags[newPotential] then
+                local gradeTag = values.Pot_Tags[newPotential]
+                print(string.format("[AUTO PRESTIGE] Current Grade after upgrade: [%s GRADE]", gradeTag))
+                local title = findPath(equipment, {"Categories", "Upgrades", "Main", "Title"})
+                if title then
+                    title.Text = "UPGRADES [" .. gradeTag .. " GRADE]"
+                end
+            end
+        end)
         print("[AUTO PRESTIGE] Equipment upgrade via Remote finished.")
         return lastData, newPotential, totalUpgrades
     end
@@ -1190,22 +1207,104 @@
         local interface = player:FindFirstChild("PlayerGui")
             and player.PlayerGui:FindFirstChild("Interface")
         local slot, data = getLiveSlot(player)
-        local liveCurrency = slot and slot.Currency or (data and data.Currency)
-        local liveAmount = liveCurrency and tonumber(liveCurrency[currency])
-        if liveAmount and liveAmount >= 0 and liveAmount < math.huge then return liveAmount end
-        local ok, topbar = pcall(require, ReplicatedStorage.Modules["User Interface"].Topbar)
-        if ok and type(topbar) == "table" and type(topbar.Objects) == "table" then
-            for _, entry in pairs(topbar.Objects) do
-                if entry.Module == "Topbar" and entry.Currency == currency and entry.Object then
-                    local amount = entry.Object:GetAttribute("New")
-                    if type(amount) == "number" and amount >= 0 then return amount end
+
+        local function parseAmount(value)
+            if type(value) == "number" and value == value and value >= 0 and value < math.huge then
+                return value
+            end
+            if type(value) == "string" then
+                local text = value:gsub("<[^>]*>", ""):gsub(",", ""):gsub("%s", "")
+                if text:match("^%d+$") then return tonumber(text) end
+                local number, suffix = text:match("^(%d+%.?%d*)([kKmMbB]?)$")
+                if number then
+                    local mult = ({k = 1e3, m = 1e6, b = 1e9})[suffix:lower()] or 1
+                    return tonumber(number) * mult
+                end
+            end
+            return nil
+        end
+
+        local function fromTable(t)
+            if type(t) ~= "table" then return nil end
+            local v = parseAmount(t[currency])
+            if v then return v end
+            local wanted = currency:lower()
+            for key, value in pairs(t) do
+                if type(key) == "string" and key:lower() == wanted then
+                    v = parseAmount(value)
+                    if v then return v end
                 end
             end
         end
+
+        local amount
+        if slot then
+            amount = fromTable(slot.Currency) or fromTable(slot.Currencies)
+        end
+        if not amount and data then
+            amount = fromTable(data.Currency) or fromTable(data.Currencies)
+        end
+        if not amount and data then
+            for key, value in pairs(data) do
+                local k = tostring(key):lower()
+                if type(value) == "table" and (k:find("currency") or k:find("event")) then
+                    amount = fromTable(value)
+                    if amount then break end
+                end
+            end
+        end
+        if amount then return amount end
+
+        local ok, topbar = pcall(require, ReplicatedStorage.Modules["User Interface"].Topbar)
+        if ok and type(topbar) == "table" and type(topbar.Objects) == "table" then
+            for _, entry in pairs(topbar.Objects) do
+                if type(entry) == "table" and entry.Currency == currency and entry.Object then
+                    local obj = entry.Object
+                    local attr = obj:GetAttribute("New")
+                    amount = parseAmount(attr)
+                    if not amount then
+                        local okValue, value = pcall(function() return obj.Value end)
+                        if okValue then amount = parseAmount(value) end
+                    end
+                    if not amount then
+                        local okText, text = pcall(function() return obj.Text end)
+                        if okText then amount = parseAmount(text) end
+                    end
+                    if amount then return amount end
+                end
+            end
+        end
+
         local label = findPath(interface, {"Topbar", "Main", "Currencies", currency, "Amount"})
         if label and label:IsA("TextLabel") then
-            local text = label.Text:gsub("<[^>]*>", ""):gsub(",", ""):gsub("%s", "")
-            if text:match("^%d+$") then return tonumber(text) end
+            amount = parseAmount(label.Text)
+            if amount then return amount end
+        end
+
+        -- Generic scan: any TextLabel under Topbar whose ancestor names mention the currency (e.g. "Canes", "Cane", "Event").
+        local topbarGui = interface and interface:FindFirstChild("Topbar")
+        if topbarGui then
+            local wanted = currency:lower()
+            local wantedShort = wanted:sub(1, #wanted - 1)
+            for _, node in ipairs(topbarGui:GetDescendants()) do
+                if node:IsA("TextLabel") and node.Text ~= "" then
+                    local ancestor = node.Parent
+                    local matched = false
+                    for _ = 1, 4 do
+                        if not ancestor or ancestor == interface then break end
+                        local name = tostring(ancestor.Name):lower()
+                        if name:find(wanted, 1, true) or (wantedShort ~= "" and name:find(wantedShort, 1, true)) then
+                            matched = true
+                            break
+                        end
+                        ancestor = ancestor.Parent
+                    end
+                    if matched then
+                        amount = parseAmount(node.Text)
+                        if amount then return amount end
+                    end
+                end
+            end
         end
     end
 
