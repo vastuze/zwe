@@ -2129,7 +2129,7 @@
             talentList = rolledIDs
         else
             local okRoll, rolled = pcall(function()
-                return Event:InvokeServer("Equipment", "Talents")
+                return Event:InvokeServer("S_Equipment", "Talents")
             end)
             if okRoll and type(rolled) == "table" and #rolled > 0 then
                 talentList = rolled
@@ -2166,170 +2166,40 @@
         end
         print(string.format("[AUTO PRESTIGE] [★] CHỌN THẺ ĐỂ PRESTIGE: '%s' (ID %s)", picked.Tag, picked.ID))
 
-        -- Diagnostic: show live data fields related to prestige/boost/talent.
-        pcall(function()
-            local liveData = readLiveData(player)
-            if type(liveData) ~= "table" then return end
-            local parts = {}
-            for key, value in pairs(liveData) do
-                local k = tostring(key):lower()
-                if k:find("boost") or k:find("talent") or k:find("prestige") then
-                    local shown = value
-                    if type(value) == "table" then
-                        local inner = {}
-                        for k2, v2 in pairs(value) do
-                            if type(v2) == "table" then
-                                inner[#inner + 1] = tostring(k2) .. "=" .. tostring(v2.Tag or v2.Name or v2.ID or "?")
-                            else
-                                inner[#inner + 1] = tostring(k2) .. "=" .. tostring(v2)
-                            end
-                            if #inner >= 8 then break end
-                        end
-                        shown = "{" .. table.concat(inner, ", ") .. "}"
-                    end
-                    parts[#parts + 1] = tostring(key) .. "=" .. tostring(shown)
-                end
-            end
-            if #parts > 0 then print("[AUTO PRESTIGE] Prestige data: " .. table.concat(parts, " | ")) end
+        local selection = {
+            ["Boosts"] = goldBoostTag,
+            ["Talents"] = picked.Tag
+        }
+
+        print(string.format("[AUTO PRESTIGE] Thử 1: Boosts = '%s' | Talents = '%s'", selection.Boosts, selection.Talents))
+        local ok, finalData, skillPoints, rankId = pcall(function()
+            return Event:InvokeServer("S_Equipment", "Prestige", selection)
         end)
 
-        local function readPrestigeNow()
-            local d = readLiveData(player)
-            local p = d and (d.Progression
-                or (d.Slots and d.Current_Slot and d.Slots[d.Current_Slot] and d.Slots[d.Current_Slot].Progression))
-            if type(p) == "table" then return tonumber(p.Prestige), tonumber(p.Level) end
-        end
-        local beforeRank, beforeLevel = readPrestigeNow()
-        local function prestigeChanged()
-            local nowRank, nowLevel = readPrestigeNow()
-            if type(nowRank) == "number" and type(beforeRank) == "number" and nowRank > beforeRank then return true end
-            if type(nowLevel) == "number" and type(beforeLevel) == "number" and nowLevel < beforeLevel then return true end
-            return false
-        end
-
-        local boostValues, seenBoost = {}, {}
-        for _, v in ipairs({goldBoostTag, goldBoostId, "Gold", "1"}) do
-            if v ~= nil and v ~= "" and not seenBoost[tostring(v)] then
-                seenBoost[tostring(v)] = true
-                boostValues[#boostValues + 1] = v
-            end
-        end
-        -- Also pull boost candidates from live data fields like Boosts / Next_Boosts.
-        pcall(function()
-            local liveData = readLiveData(player)
-            if type(liveData) ~= "table" then return end
-            for key, value in pairs(liveData) do
-                local k = tostring(key):lower()
-                if k:find("boost") and type(value) == "table" then
-                    for k2, v2 in pairs(value) do
-                        local candidate
-                        if type(v2) == "table" then candidate = v2.Tag or v2.Name or v2.ID or k2
-                        else candidate = v2 end
-                        if candidate ~= nil and not seenBoost[tostring(candidate)] then
-                            seenBoost[tostring(candidate)] = true
-                            boostValues[#boostValues + 1] = candidate
-                        end
-                    end
-                end
-            end
-        end)
-        local talentValues, seenTalent = {}, {}
-        for _, v in ipairs({picked.Raw, picked.Tag, picked.ID}) do
-            if v ~= nil and not seenTalent[tostring(v)] then
-                seenTalent[tostring(v)] = true
-                talentValues[#talentValues + 1] = v
-            end
-        end
-        local firstBoost, firstTalent = boostValues[1], talentValues[1]
-
-        local attempts = {}
-        local function addAttempt(label, ...)
-            attempts[#attempts + 1] = {label = label, args = table.pack(...)}
-        end
-        for _, b in ipairs(boostValues) do
-            for _, t in ipairs(talentValues) do
-                addAttempt(string.format("Boosts/Talents b=%s t=%s", tostring(b), tostring(t)),
-                    "Equipment", "Prestige", {Boosts = b, Talents = t})
-            end
-        end
-        for _, t in ipairs(talentValues) do
-            addAttempt("Boost/Talent t=" .. tostring(t), "Equipment", "Prestige", {Boost = firstBoost, Talent = t})
-            addAttempt("arrays t=" .. tostring(t), "Equipment", "Prestige", {Boosts = {firstBoost}, Talents = {t}})
-            addAttempt("positional t=" .. tostring(t), "Equipment", "Prestige", firstBoost, t)
-            addAttempt("S_Equipment t=" .. tostring(t), "S_Equipment", "Prestige", {Boosts = firstBoost, Talents = t})
-            addAttempt("Functions t=" .. tostring(t), "Functions", "Prestige", {Boosts = firstBoost, Talents = t})
-        end
-        addAttempt("all talents", "Equipment", "Prestige", {Boosts = firstBoost, Talents = talentList})
-        for _, action in ipairs({"Ascend", "Prestige_Up", "PrestigeUp", "RankUp", "Rank_Up", "Promote"}) do
-            addAttempt("action " .. action, "Equipment", action, {Boosts = firstBoost, Talents = firstTalent})
-        end
-
-        local ok, finalData, skillPoints, rankId = false, nil, nil, nil
-        for _, attempt in ipairs(attempts) do
-            local args = attempt.args
-            local callOk, result, sp, rid = pcall(function()
-                return Event:InvokeServer(table.unpack(args, 1, args.n))
+        -- Dự phòng 2: server nhận ID thay vì Tag
+        if ok and finalData == nil then
+            selection.Talents = picked.ID
+            print("[AUTO PRESTIGE] Thử 2: Talents = ID '" .. selection.Talents .. "'")
+            ok, finalData, skillPoints, rankId = pcall(function()
+                return Event:InvokeServer("S_Equipment", "Prestige", selection)
             end)
-            if callOk and result ~= nil then
-                print(string.format("[AUTO PRESTIGE] Prestige thử [%s] -> %s", attempt.label, tostring(result)))
-                ok, finalData, skillPoints, rankId = true, result, sp, rid
-                break
-            end
-            if not callOk then
-                print(string.format("[AUTO PRESTIGE] Prestige thử [%s] lỗi: %s", attempt.label, tostring(result)))
-            end
-            if prestigeChanged() then
-                print(string.format("[AUTO PRESTIGE] Prestige thử [%s] -> rank/level đã đổi", attempt.label))
-                ok, finalData = true, true
-                break
-            end
-            task.wait(0.05)
         end
 
-        if not (ok and finalData ~= nil) and not prestigeChanged() then
-            -- UI fallback: open Equipment -> Prestige tab, click the Prestige button, confirm Warning.
-            pcall(function()
-                local gui = player:FindFirstChild("PlayerGui")
-                local interface = gui and gui:FindFirstChild("Interface")
-                if not interface then return end
-                local equipment = interface:FindFirstChild("Equipment")
-                local eqBtn = findPath(interface, {"Topbar", "Main", "Categories", "Equipment", "Interact"})
-                if eqBtn and equipment and not isVisible(equipment) then
-                    pcall(click, eqBtn, "MouseButton1Click")
-                    task.wait(0.8)
-                    equipment = interface:FindFirstChild("Equipment")
-                end
-                if not equipment then return end
-                local tab = findPath(equipment, {"Categories", "Prestige", "Main", "Interact"})
-                if tab then pcall(click, tab, "MouseButton1Click"); task.wait(0.6) end
-                local panel = equipment:FindFirstChild("Prestige")
-                if not panel then return end
-                local button
-                for _, obj in ipairs(panel:GetDescendants()) do
-                    if obj:IsA("GuiButton") and isVisible(obj) then
-                        local text = tostring(obj.Name):lower()
-                        if obj:IsA("TextButton") then text = text .. " " .. obj.Text:lower() end
-                        if text:find("prestige") or text:find("ascend") or text:find("confirm") then
-                            button = obj
-                            break
-                        end
-                    end
-                end
-                if not button then return end
-                print("[AUTO PRESTIGE] UI fallback: bấm nút Prestige trong panel...")
-                pcall(click, button, "MouseButton1Click")
-                task.wait(0.7)
-                local warning = interface:FindFirstChild("Warning")
-                if warning and isVisible(warning) then
-                    local yes = findPath(warning, {"Prompt", "Main", "Yes"})
-                    if yes then pcall(click, yes, "MouseButton1Click") end
-                end
-                task.wait(1.2)
-                if prestigeChanged() then
-                    print("[AUTO PRESTIGE] UI fallback: Prestige thành công.")
-                    ok, finalData = true, true
-                end
+        -- Dự phòng 3 + 4: Boosts cũng là dạng ID ("1")
+        if ok and finalData == nil then
+            selection.Boosts = "1"
+            selection.Talents = picked.Tag
+            print("[AUTO PRESTIGE] Thử 3: Boosts = '1' | Talents = '" .. selection.Talents .. "'")
+            ok, finalData, skillPoints, rankId = pcall(function()
+                return Event:InvokeServer("S_Equipment", "Prestige", selection)
             end)
+            if ok and finalData == nil then
+                selection.Talents = picked.ID
+                print("[AUTO PRESTIGE] Thử 4: Boosts = '1' | Talents = ID '" .. selection.Talents .. "'")
+                ok, finalData, skillPoints, rankId = pcall(function()
+                    return Event:InvokeServer("S_Equipment", "Prestige", selection)
+                end)
+            end
         end
 
         if ok and type(finalData) == "table" and finalData.Progression then
@@ -2351,18 +2221,9 @@
             return true
         else
             warn("[AUTO PRESTIGE] Prestige phản hồi: " .. tostring(ok) .. " | " .. tostring(finalData))
-            if ok and (finalData == true or prestigeChanged()) then
-                local nowRank, nowLevel = readPrestigeNow()
-                local newRank = (type(nowRank) == "number" and nowRank > rank) and nowRank or (rank + 1)
-                print(string.format("[AUTO PRESTIGE] [🎉] PRESTIGE THÀNH CÔNG! Bậc mới: %s | Level mới: %s",
-                    tostring(newRank), tostring(nowLevel or "?")))
-                saveRank(newRank)
+            if ok and finalData == true then
                 configurePostPrestigeMission()
-                sendLobbyResult("PRESTIGE SUCCESS", {
-                    {name = "New Prestige Rank", value = tostring(newRank), inline = true},
-                    {name = "New Level", value = tostring(nowLevel or "?"), inline = true},
-                })
-                print("[AUTO PRESTIGE] Prestige xong -> tạo mission Missions / ngẫu nhiên / Easy ngay trong Lobby.")
+                print("[AUTO PRESTIGE] Warning true -> chuyển sang mission Missions / random map / Easy.")
                 return true
             end
         end
