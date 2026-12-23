@@ -46,8 +46,8 @@
         AutoStart = true,
         AutoStartDelay = 2,
         AutoStartType = "Missions",
-        AutoStartMap = "Chapel",
-        AutoStartObjective = "Skirmish",
+        AutoStartMap = "Shiganshina",
+        AutoStartObjective = "Breach",
         AutoStartDifficulty = "Hardest",
         AutoStartModifiers = {"No Perks", "No Skills", "No Memories", "Nightmare", "Oddball", "Injury Prone", "Chronic Injuries", "Glass Cannon", "Time Trial", "Fog",},
 
