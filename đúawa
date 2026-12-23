@@ -70,7 +70,7 @@
         Boosts = {"2x Gold Boost [2h]", "2x XP Boost [2h]"},
         XPBoost = "2x XP Boost [2h]",
         XPBoostMaxPrestige = 3,
-        BoostPurchaseCurrency = "Canes", -- "Gems", "Canes" hoặc "Auto" (chọn loại rẻ hơn/đủ tiền, hết thì đổi sang loại kia).
+        BoostPurchaseCurrency = "Auto", -- "Gems", "Canes" hoặc "Auto" (chọn loại rẻ hơn/đủ tiền, hết thì đổi sang loại kia).
 
         -- ClaimQuests nhận thưởng nhiệm vụ. AutoSkillTree dùng các nhánh và thứ tự ưu tiên bên dưới.
         ClaimQuests = true,
@@ -1926,6 +1926,50 @@
         end
     end
 
+    local backupMatchState
+    local function backupMatchFile()
+        return "auto_prestige_backup_" .. tostring(game.GameId) .. "_" .. tostring(Players.LocalPlayer.UserId) .. ".json"
+    end
+    local function getBackupMatch()
+        if backupMatchState then return backupMatchState end
+        local saved = configEnv.AutoPrestigeBackupMatch
+        if type(readfile) == "function" then
+            local ok, value = pcall(function()
+                return game:GetService("HttpService"):JSONDecode(readfile(backupMatchFile()))
+            end)
+            if ok then saved = value end
+        end
+        if type(saved) == "table" and saved.userId == Players.LocalPlayer.UserId
+            and saved.gameId == game.GameId and saved.active == true then
+            backupMatchState = saved
+        end
+        return backupMatchState
+    end
+    local function setBackupMatch(active, map)
+        if not active then
+            backupMatchState = nil
+            configEnv.AutoPrestigeBackupMatch = nil
+            if type(writefile) == "function" then
+                pcall(function()
+                    writefile(backupMatchFile(), game:GetService("HttpService"):JSONEncode({
+                        active = false, userId = Players.LocalPlayer.UserId, gameId = game.GameId,
+                    }))
+                end)
+            end
+            return
+        end
+        backupMatchState = {
+            active = true, map = map or "Chapel",
+            userId = Players.LocalPlayer.UserId, gameId = game.GameId,
+        }
+        configEnv.AutoPrestigeBackupMatch = backupMatchState
+        if type(writefile) == "function" then
+            pcall(function()
+                writefile(backupMatchFile(), game:GetService("HttpService"):JSONEncode(backupMatchState))
+            end)
+        end
+    end
+
     local function configurePostPrestigeMission()
         local randomMaps = {"Shiganshina", "Trost", "Forest", "Outskirts", "Utgard", "Docks", "Stohess", "Chapel"}
         local map = randomMaps[math.random(1, #randomMaps)]
@@ -2233,14 +2277,19 @@
         end
         local mission = findMission(config)
         if not mission then mission = createMission(config) end
+        local backupMatch = false
         if not mission then
             local fallback = {Name = "Chapel", Type = "Missions", Objective = "Skirmish", Difficulty = "Easy"}
             print("[AUTO PRESTIGE] Primary mission failed; using fallback "
                 .. fallback.Name .. " / " .. fallback.Objective .. " / " .. fallback.Difficulty)
             mission = createMission(fallback)
-            if mission then config = fallback end
+            if mission then config = fallback; backupMatch = true end
         end
         assert(mission, "Mission did not replicate; check party and difficulty unlocks.")
+        if not oneMatch then
+            -- Only the backup-map match returns to Lobby after finishing; a normal match clears the flag.
+            setBackupMatch(backupMatch, config.Name)
+        end
         local wanted = oneMatch and {} or configEnv.Modifiers
         local known = {"No Perks", "No Skills", "No Memories", "Nightmare", "Injury Prone",
             "Chronic Injuries", "Fog", "Glass Cannon", "Time Trial", "Fatigue", "Evolution",
@@ -2275,6 +2324,7 @@
         for _, name in ipairs(wanted) do assert(enabled(name), "Missing modifier: " .. name) end
         print("[AUTO PRESTIGE] Step 2: confirmed " .. #wanted .. " configured modifiers; requesting Start.")
         if oneMatch then setPostPrestigeState("running", config.Name) end
+        if backupMatch then setBackupMatch(true, config.Name) end
         remote:InvokeServer("S_Missions", "Start")
         print("[AUTO PRESTIGE] Start requested.")
     end
@@ -3312,9 +3362,24 @@
 
                     if main.Parent and isVisible(main) then
                         local once = getPostPrestigeState()
-                        if once and (once.stage == "running" or once.stage == "returning") then
+                        if once and (once.stage == "running" or once.stage == "returning" or once.stage == "pending") then
                             setPostPrestigeState("returning", once.map)
                             print("[AUTO PRESTIGE] Fallback match finished; returning to Lobby for configured AutoStart.")
+                            if stopMissionFarm then stopMissionFarm() end
+                            repeat
+                                local post = remote("POST")
+                                if post then pcall(function() post:FireServer("Functions", "Teleport") end) end
+                                local get = remote("GET")
+                                if get then pcall(function() get:InvokeServer("Functions", "Teleport", "Lobby") end) end
+                                task.wait(5)
+                            until not inMission()
+                            return
+                        end
+                        local backupMatch = getBackupMatch()
+                        if backupMatch then
+                            print("[AUTO PRESTIGE] Backup map (" .. tostring(backupMatch.map)
+                                .. ") match finished; returning to Lobby instead of retrying.")
+                            setBackupMatch(false)
                             if stopMissionFarm then stopMissionFarm() end
                             repeat
                                 local post = remote("POST")
@@ -4315,6 +4380,31 @@
         if not flowEnv.AutoPrestigeMenuStarted then flowEnv.AutoPrestigeMenuStarted = os.clock() end
         -- A new execution resumes the appropriate branch after each place teleport.
         if inMission() then
+            local backupMatch = getBackupMatch()
+            if backupMatch then
+                print("[AUTO PRESTIGE] Backup map (" .. tostring(backupMatch.map)
+                    .. ") joined; returning to Lobby without finishing the match.")
+                local joined = Players.LocalPlayer
+                waitForValue(function()
+                    return joined and joined.Character and joined.Character:FindFirstChild("HumanoidRootPart")
+                end)
+                task.wait(3)
+                setBackupMatch(false)
+                local assets = ReplicatedStorage:FindFirstChild("Assets")
+                local remotes = assets and assets:FindFirstChild("Remotes")
+                repeat
+                    local post = remotes and remotes:FindFirstChild("POST")
+                    if post and post:IsA("RemoteEvent") then
+                        pcall(function() post:FireServer("Functions", "Teleport") end)
+                    end
+                    local get = remotes and remotes:FindFirstChild("GET")
+                    if get and get:IsA("RemoteFunction") then
+                        pcall(function() get:InvokeServer("Functions", "Teleport", "Lobby") end)
+                    end
+                    task.wait(5)
+                until not inMission()
+                return
+            end
             print("[AUTO PRESTIGE] Map: Auto Farm + Retry + Skip + Rewards Webhook.")
             if configEnv.UseGoldBoost then
                 print("[POTION] Mission branch: top-up purchases run in Lobby, not inside missions.")
