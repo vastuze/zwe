@@ -2497,7 +2497,12 @@
     local player = Players.LocalPlayer
 
     local env = type(getgenv) == "function" and getgenv() or _G
-    local watcher = {}
+    local existing = env.AutoPrestigeRewardsWatcher
+    if existing and existing.jobId == game.JobId and existing.placeId == game.PlaceId then
+        if existing.refreshBalance then existing.refreshBalance() end
+        return
+    end
+    local watcher = {jobId = game.JobId, placeId = game.PlaceId}
     env.AutoPrestigeRewardsWatcher = watcher
     app.watcher = watcher
 
@@ -2552,24 +2557,24 @@
             and saved.gameId == game.GameId and validBalance(saved.balance) then
             goldLedger.balance = saved.balance
             goldLedger.lastMatch = type(saved.lastMatch) == "string" and saved.lastMatch or nil
-            print("[WEBHOOK] Da doc Gold da luu: " .. formatNumber(saved.balance))
+            -- Keep the saved estimate silent; Lobby UI will refresh the balance.
         end
         if ok and type(saved) == "table" and saved.userId == player.UserId
             and saved.gameId == game.GameId and validBalance(saved.gems) then
             goldLedger.gems = saved.gems
             goldLedger.gemsMatch = type(saved.gemsMatch) == "string" and saved.gemsMatch or nil
-            print("[WEBHOOK] Da doc Gems da luu: " .. formatNumber(saved.gems))
+            -- No startup log for cached Gems.
         end
         if ok and type(saved) == "table" and saved.userId == player.UserId
             and saved.gameId == game.GameId and type(saved.grade) == "string" and saved.grade ~= "" then
             goldLedger.grade = saved.grade
-            print("[WEBHOOK] Da doc Grade da luu: " .. saved.grade)
+            -- Grade remains available as a mission fallback without startup spam.
         end
         if ok and type(saved) == "table" and saved.userId == player.UserId
             and saved.gameId == game.GameId and type(saved.rank) == "number"
             and saved.rank >= 0 and saved.rank < math.huge and saved.rank % 1 == 0 then
             goldLedger.rank = saved.rank
-            print("[WEBHOOK] Da doc Prestige da luu: " .. tostring(saved.rank))
+            -- Keep cached Prestige quiet until a live update is available.
         end
     end
 
@@ -2626,6 +2631,12 @@
     end
 
     loadGold()
+    if lobbyPlaces[game.GameId] == game.PlaceId then
+        -- Saved balances are estimates; only a visible Lobby balance is authoritative.
+        goldLedger.balance = nil
+        goldLedger.gems = nil
+        captureLobbyGold(childPath(player, {"PlayerGui", "Interface"}))
+    end
     app.goldBalance = goldLedger.balance
 
     local function applyGemsReward(matchId, reward)
@@ -3062,7 +3073,12 @@
 
     watcher.send = send
     watcher.details = matchDetails
-    watcher.balance = function() return goldLedger.balance, goldLedger.gems end
+    watcher.balance = function()
+        if lobbyPlaces[game.GameId] == game.PlaceId then
+            captureLobbyGold(childPath(player, {"PlayerGui", "Interface"}))
+        end
+        return goldLedger.balance, goldLedger.gems
+    end
     watcher.grade = function() return goldLedger.grade end
     watcher.setGrade = function(tag)
         if type(tag) ~= "string" or tag == "" or tag == goldLedger.grade then return end
@@ -3081,6 +3097,10 @@
         print("[WEBHOOK] Da cap nhat Prestige: " .. tostring(rank))
     end
     watcher.refreshBalance = function()
+        if lobbyPlaces[game.GameId] == game.PlaceId then
+            captureLobbyGold(childPath(player, {"PlayerGui", "Interface"}))
+            return
+        end
         pcall(function()
             local topbar = require(ReplicatedStorage.Modules["User Interface"].Topbar)
             for _, entry in pairs(topbar.Objects) do
