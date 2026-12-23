@@ -965,12 +965,57 @@
         local weapon = (liveData and liveData.Weapon) or (liveSlot and liveSlot.Weapon) or TCFG.Weapon or "Blades"
         if weapon ~= "Spears" then weapon = "Blades" end
 
-        local statsList
-        if weapon == "Spears" then
-            statsList = {"TS_Damage", "TS_Speed", "TS_Control", "TS_Range", "TS_Gas", "Blast_Radius", "Crit_Damage", "Crit_Chance"}
-        else
-            statsList = {"ODM_Damage", "ODM_Speed", "ODM_Control", "ODM_Gas", "ODM_Range", "Blade_Durability", "Crit_Damage", "Crit_Chance"}
+        local function upgradeNameFromChild(name)
+            if type(name) ~= "string" then return nil end
+            if name:find("Crit") ~= nil then
+                local parts = string.split(name, "_")
+                if #parts >= 3 then
+                    return tostring(parts[2] .. "_" .. parts[3])
+                end
+            end
+            return name
         end
+
+        local function readStatsFromUI()
+            local names, seen = {}, {}
+            local function add(n)
+                if type(n) == "string" and n ~= "" and not seen[n] then
+                    seen[n] = true
+                    names[#names + 1] = n
+                end
+            end
+            pcall(function()
+                if not equipment then return end
+                local statsRoot = equipment:FindFirstChild("Stats")
+                if not statsRoot then
+                    for _, d in ipairs(equipment:GetDescendants()) do
+                        if d.Name == "Stats" and d:FindFirstChild(weapon) then statsRoot = d break end
+                    end
+                end
+                if not statsRoot then return end
+                local frame = statsRoot:FindFirstChild(weapon)
+                if not frame then
+                    for _, c in ipairs(statsRoot:GetChildren()) do
+                        if tostring(c.Name):find(weapon, 1, true) then frame = c break end
+                    end
+                end
+                if not frame then return end
+                for _, c in ipairs(frame:GetChildren()) do
+                    if c:IsA("CanvasGroup") then add(upgradeNameFromChild(c.Name)) end
+                end
+            end)
+            return names
+        end
+
+        local statsList = readStatsFromUI()
+        if #statsList == 0 then
+            if weapon == "Spears" then
+                statsList = {"TS_Damage", "TS_Speed", "TS_Control", "TS_Range", "TS_Gas", "Blast_Radius", "Crit_Damage", "Crit_Chance"}
+            else
+                statsList = {"ODM_Damage", "ODM_Speed", "ODM_Control", "ODM_Gas", "ODM_Range", "Blade_Durability", "Crit_Damage", "Crit_Chance"}
+            end
+        end
+        print("[AUTO PRESTIGE] Upgrade ALL stats: " .. table.concat(statsList, ", "))
         local baseStats = {}
         for i = 1, #statsList do baseStats[i] = statsList[i] end
 
@@ -1005,16 +1050,26 @@
                 end)
             end
 
-            local ok, result, changes = pcall(function()
-                return Event:InvokeServer("Equipment", "Upgrade", statsList)
-            end)
-            if not ok then
-                warn("[AUTO PRESTIGE] Upgrade remote error: " .. tostring(result))
+            local ok, result, changes, usedRemote
+            for _, remoteName in ipairs({"S_Equipment", "Equipment"}) do
+                local callOk, r1, r2 = pcall(function()
+                    return Event:InvokeServer(remoteName, "Upgrade", statsList)
+                end)
+                if not callOk then
+                    warn("[AUTO PRESTIGE] Upgrade via " .. remoteName .. " error: " .. tostring(r1))
+                elseif r1 ~= nil then
+                    ok, result, changes, usedRemote = true, r1, r2, remoteName
+                    break
+                end
+            end
+            if not ok or result == nil then
+                print("[AUTO PRESTIGE] Upgrade remote returned nil on both S_Equipment and Equipment (round "
+                    .. tostring(i) .. ").")
                 break
             end
-            if result == nil then
-                -- Server returned nothing: not enough Gold or everything maxed.
-                break
+            if totalUpgrades == 0 then
+                print("[AUTO PRESTIGE] Upgrade remote OK via " .. tostring(usedRemote)
+                    .. " (result type: " .. type(result) .. ")")
             end
 
             if type(result) == "table" then
