@@ -1292,8 +1292,39 @@
             end
         end
 
+        -- The swapped event widget may not be named Canes. Identify its icon,
+        -- and only accept an unambiguous visible balance in that widget.
+        if currency == "Canes" and interface then
+            local iconOK, iconId = pcall(function()
+                local items = require(ReplicatedStorage.Modules.Storage.Items)
+                return tostring(items.Canes.Image):match("(%d+)$")
+            end)
+            local topbarGui = interface:FindFirstChild("Topbar")
+            if iconOK and iconId and topbarGui then
+                for _, icon in ipairs(topbarGui:GetDescendants()) do
+                    if (icon:IsA("ImageLabel") or icon:IsA("ImageButton"))
+                        and icon.Image:match("(%d+)$") == iconId and isVisible(icon) then
+                        local balance, ambiguous
+                        for _, label in ipairs(icon.Parent:GetDescendants()) do
+                            if (label:IsA("TextLabel") or label:IsA("TextButton")) and isVisible(label) then
+                                local number = parseAmount(label.Text)
+                                if number ~= nil then
+                                    if balance ~= nil and balance ~= number then ambiguous = true end
+                                    balance = number
+                                end
+                            end
+                        end
+                        if balance ~= nil and not ambiguous then return balance end
+                    end
+                end
+            end
+        end
+
         local amount
-        if slot then
+        if currency == "Canes" and data then
+            amount = fromTable(data.Currency) or fromTable(data.Currencies)
+        end
+        if not amount and slot then
             amount = fromTable(slot.Currency) or fromTable(slot.Currencies)
         end
         if not amount and data then
@@ -2597,8 +2628,8 @@
 
     local function captureLobbyGold(interface)
         for _, name in ipairs({"Canes"}) do
-            local node = childPath(interface, {"Topbar", "Main", "Currencies", name, "Amount"})
-            local balance = node and visible(node) and parseNumber(node.Text)
+            local balanceOK, balance = pcall(getCurrencyBalance, player, name)
+            if not balanceOK then balance = nil end
             if validBalance(balance) and balance ~= goldLedger.eventBalances[name] then
                 goldLedger.eventBalances[name] = balance
                 saveGold()
@@ -2983,6 +3014,9 @@
     local function makeFields(interface, main, rows, goldSummary, matchXp, matchCanes)
         local goldBalance, gemBalance = nil, nil
         if watcher.balance then goldBalance, gemBalance = watcher.balance() end
+        local canesBalance = goldLedger.eventBalances.Canes
+        local canesOK, currentCanes = pcall(getCurrencyBalance, player, "Canes")
+        if canesOK and validBalance(currentCanes) then canesBalance = currentCanes end
         if not validBalance(gemBalance) then
             local balanceOK, balance = pcall(getCurrencyBalance, player, "Gems")
             if balanceOK and validBalance(balance) then gemBalance = balance end
@@ -3001,7 +3035,7 @@
             "Level: " .. getPlayerLevelText(),
             "Grade: " .. getPlayerGradeText(),
             "XP: " .. (validBalance(matchXp) and formatNumber(matchXp) or "0"),
-            "Canes: " .. (validBalance(matchCanes) and formatNumber(matchCanes) or "0"),
+            "Canes: " .. (validBalance(canesBalance) and formatNumber(canesBalance) or "?"),
             "Gems: " .. (type(gemBalance) == "number" and formatNumber(gemBalance) or "?"),
             "Gold: " .. (type(goldBalance) == "number" and formatNumber(goldBalance) or "?"),
         }, "\n")
@@ -3009,6 +3043,10 @@
         local missionStats = matchDetails() .. "\nTime Taken: "
             .. (timeTaken and timeTaken.Text ~= "" and cleanText(timeTaken.Text) or "?")
         local parts, length = {}, 0
+        if validBalance(matchCanes) and matchCanes > 0 then
+            local rewardLine = "+" .. formatNumber(matchCanes) .. " Canes"
+            parts[#parts + 1], length = rewardLine, #rewardLine + 1
+        end
         for _, row in ipairs(rows) do
             local haystack = row:lower()
             if not haystack:find(" starting (", 1, true) and not haystack:find(" retry (", 1, true) then
