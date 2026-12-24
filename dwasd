@@ -2983,8 +2983,14 @@
     local function makeFields(interface, main, rows, goldSummary, matchXp, matchCanes)
         local goldBalance, gemBalance = nil, nil
         if watcher.balance then goldBalance, gemBalance = watcher.balance() end
-        if not validBalance(gemBalance) then gemBalance = getCurrencyBalance(player, "Gems") end
-        if not validBalance(goldBalance) then goldBalance = getCurrencyBalance(player, "Gold") end
+        if not validBalance(gemBalance) then
+            local balanceOK, balance = pcall(getCurrencyBalance, player, "Gems")
+            if balanceOK and validBalance(balance) then gemBalance = balance end
+        end
+        if not validBalance(goldBalance) then
+            local balanceOK, balance = pcall(getCurrencyBalance, player, "Gold")
+            if balanceOK and validBalance(balance) then goldBalance = balance end
+        end
         local function block(text)
             return "```\n" .. tostring(text):gsub("`", "'"):sub(1, 1000) .. "\n```"
         end
@@ -3133,7 +3139,7 @@
         local attempts, nextTry, lastError = 0, 0, -10
         while env.AutoPrestigeRewardsWatcher == watcher do
             task.wait(0.1)
-            local ok = pcall(function()
+            local ok, buildError = pcall(function()
                 local interface = childPath(player, {"PlayerGui", "Interface"})
 
                 local main = childPath(interface, {"Rewards", "Main"})
@@ -3218,7 +3224,8 @@
             end)
             if not ok and os.clock() - lastError >= 5 then
                 lastError = os.clock()
-                warn("[WEBHOOK] Loi doc PlayerGui; dang thu lai.")
+                local reason = tostring(buildError):gsub("https?://%S+", "[URL hidden]")
+                warn("[WEBHOOK] Message build failed; retrying: " .. reason)
             end
         end
     end)
