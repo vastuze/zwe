@@ -19,7 +19,7 @@
         Weapon = "Blades",
 
         HoverMethod = "Tween", -- Hiện runner luôn dùng Tween, không có chế độ khác.
-        HoverSpeed = 350, -- Tốc độ di chuyển studs/giây; tăng quá cao có thể làm game không theo kịp.
+        HoverSpeed = 550, -- Tốc độ di chuyển studs/giây; tăng quá cao có thể làm game không theo kịp.
         HeightAboveTitan = 200, -- Độ cao trên Nape/titan; có thể chỉnh 100, 150, 250...
         Disable3dRendering = false, -- true tắt render 3D để giảm tải; không tắt logic farm.
         NoTitanLag = true, -- Tắt ParticleEmitter/Beam/Trail trong thư mục Titans trên client.
@@ -46,8 +46,8 @@
         AutoStart = true,
         AutoStartDelay = 2,
         AutoStartType = "Missions",
-        AutoStartMap = "Shiganshina",
-        AutoStartObjective = "Breach",
+        AutoStartMap = "Chapel",
+        AutoStartObjective = "Skirmish",
         AutoStartDifficulty = "Hardest",
         AutoStartModifiers = {"No Perks", "No Skills", "No Memories", "Nightmare", "Oddball", "Injury Prone", "Chronic Injuries", "Glass Cannon", "Time Trial", "Fog", "Evolution",},
 
@@ -1300,6 +1300,18 @@
                 return tostring(items.Canes.Image):match("(%d+)$")
             end)
             local topbarGui = interface:FindFirstChild("Topbar")
+            local held = findPath(interface, {"Market", "Main", "Held"})
+            if iconOK and iconId and held then
+                local icon = held:FindFirstChild("Currency")
+                local label = held:FindFirstChild("Amount")
+                if icon and (icon:IsA("ImageLabel") or icon:IsA("ImageButton"))
+                    and icon.Image:match("(%d+)$") == iconId
+                    and label and (label:IsA("TextLabel") or label:IsA("TextButton"))
+                    and isVisible(label) then
+                    local balance = parseAmount(label.ContentText)
+                    if balance ~= nil then return balance end
+                end
+            end
             if iconOK and iconId and topbarGui then
                 for _, icon in ipairs(topbarGui:GetDescendants()) do
                     if (icon:IsA("ImageLabel") or icon:IsA("ImageButton"))
@@ -1470,7 +1482,7 @@
         return best
     end
 
-    local function purchaseConfiguredBoosts(player)
+    local function purchaseConfiguredBoosts(player, marketCanes)
         if not TCFG.AutoBoosts then return end
         local prestige = readGamePrestige(player)
         if type(prestige) ~= "number" then
@@ -1508,7 +1520,7 @@
         if not haveCatalog then return end
         local balances = {}
         for _, currency in ipairs(BOOST_CURRENCIES) do
-            local amount = getCurrencyBalance(player, currency)
+            local amount = currency == "Canes" and marketCanes or getCurrencyBalance(player, currency)
             balances[currency] = type(amount) == "number" and amount or 0
         end
         if balances.Gems <= 0 and balances.Canes <= 0 then return end
@@ -4406,7 +4418,7 @@
         if smallest and remainingSeconds < smallest.seconds then return smallest end
     end
 
-    local function purchaseGoldPotion(player)
+    local function purchaseGoldPotion(player, marketCanes)
         -- Silently skip when the feature is off: no [POTION] log, no timers, no purchases.
         if not configEnv.UseGoldBoost or not configEnv.GoldPotionHours
             or configEnv.GoldPotionHours <= 0 then
@@ -4472,7 +4484,7 @@
         end
         local balances = {}
         for _, currency in ipairs(BOOST_CURRENCIES) do
-            local amount = getCurrencyBalance(player, currency)
+            local amount = currency == "Canes" and marketCanes or getCurrencyBalance(player, currency)
             balances[currency] = type(amount) == "number" and amount or 0
         end
         print("[POTION] Gems available: " .. balances.Gems .. " | Canes available: " .. balances.Canes)
@@ -4555,8 +4567,61 @@
 
     -- The potion step is optional: never block the mission on a failed purchase, and
     -- always close the Market panel it opened so Equipment/Create stays clickable.
-    local function ensureGoldPotion(player)
-        local ok, result = pcall(purchaseGoldPotion, player)
+    local function readMarketCanes(player)
+        local interface = findPath(player, {"PlayerGui", "Interface"})
+        local market = findPath(interface, {"Market"})
+        local open = findPath(interface, {"Topbar", "Main", "Categories", "Market", "Interact"})
+        local swap = findPath(market, {"Main", "Currency_Swap"})
+        local held = findPath(market, {"Main", "Held"})
+        if not (market and swap and held) then return nil end
+        local iconId = tostring(require(ReplicatedStorage.Modules.Storage.Items).Canes.Image):match("(%d+)$")
+        if not iconId then return nil end
+        local function press(button)
+            if not button then return false end
+            if not button:IsA("GuiButton") then
+                button = button:FindFirstChildWhichIsA("GuiButton", true)
+            end
+            if not button or not isVisible(button) then return false end
+            if type(firesignal) == "function" then
+                firesignal(button.MouseButton1Click)
+            else
+                click(button, "MouseButton1Click")
+            end
+            return true
+        end
+        if not isVisible(market) then
+            if not press(open) then return nil end
+            task.wait(0.8)
+        end
+        for i = 1, 5 do
+            local icon = held:FindFirstChild("Currency")
+            if icon and (icon:IsA("ImageLabel") or icon:IsA("ImageButton"))
+                and icon.Image:match("(%d+)$") == iconId then
+                local amount
+                for _, label in ipairs(held:GetDescendants()) do
+                    if label:IsA("TextLabel") and isVisible(label) then
+                        local text = label.Text:gsub("<[^>]*>", ""):gsub("[,%s]", "")
+                        local number = text:match("^%d+$") and tonumber(text)
+                        if number and amount and number ~= amount then return nil end
+                        if number then amount = number end
+                    end
+                end
+                if amount ~= nil then return amount end
+                local topbar = require(ReplicatedStorage.Modules["User Interface"].Topbar)
+                local entry = topbar.Objects and topbar.Objects[held]
+                if entry and entry.Currency == "Canes" and entry.Object then
+                    local value = entry.Object:GetAttribute("New")
+                    if type(value) == "number" and value >= 0 and value < math.huge then return value end
+                end
+                return nil
+            end
+            if i == 5 or not press(swap) then break end
+            task.wait(0.6)
+        end
+    end
+
+    local function ensureGoldPotion(player, marketCanes)
+        local ok, result = pcall(purchaseGoldPotion, player, marketCanes)
         if not ok then
             potionUnavailable("Gold Potion step stopped: " .. tostring(result))
             result = nil
@@ -4663,10 +4728,17 @@
         -- Background balance capture must run in Lobby too, to carry Gold/Gems into map.
         startRewardsWebhook()
         local initialGrade, initialPotential = captureLobbyGrade(player)
+        local previousRank = configEnv.AutoPrestigeRank and configEnv.AutoPrestigeRank.rank
+        tryPrestige(player)
+        local function checkMarketCanes()
+            local ok, amount = pcall(readMarketCanes, player)
+            print("[POTION] Market Canes: " .. tostring(ok and amount or "unavailable"))
+            return ok and amount or nil
+        end
+        local marketCanes = TCFG.AutoBoosts and checkMarketCanes() or nil
         if configEnv.UseGoldBoost then
-            print("[AUTO PRESTIGE] Lobby: Gold Potion -> Prestige -> Upgrades.")
-            -- Prestige is checked before Upgrade All can spend the threshold balance.
-            ensureGoldPotion(player)
+            ensureGoldPotion(player, marketCanes)
+            marketCanes = checkMarketCanes()
         else
             print("[AUTO PRESTIGE] Lobby: Prestige -> Upgrades.")
             -- Clear proof-of-use left over from an earlier run so nothing can ever read it
@@ -4674,7 +4746,10 @@
             local lobbyEnv = type(getgenv) == "function" and getgenv() or _G
             lobbyEnv.AutoPrestigeGoldPotionUsed = nil
         end
-        if TCFG.AutoBoosts then pcall(purchaseConfiguredBoosts, player) end
+        if TCFG.AutoBoosts then
+            pcall(purchaseConfiguredBoosts, player, marketCanes)
+            pcall(closePanel, player, "Market")
+        end
         -- A missing or zero Gold Boost must not stop the run: a fresh account has to
         -- farm Gems without a boost before it can buy one.
         if configEnv.UseGoldBoost and configEnv.GoldPotionHours and configEnv.GoldPotionHours > 0 then
@@ -4692,8 +4767,6 @@
                     .. "continuing on the Lobby purchase confirmation.")
             end
         end
-        local previousRank = configEnv.AutoPrestigeRank and configEnv.AutoPrestigeRank.rank
-        local prestiged = tryPrestige(player)
         local onceAfterPrestige = getPostPrestigeState()
         if onceAfterPrestige and onceAfterPrestige.stage == "pending" then
             startMission(player, "Easy", onceAfterPrestige)
