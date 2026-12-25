@@ -11,7 +11,7 @@
         CloseGUI = true,
         Open2ndChest = true,
         AutoExecute = true,
-        FailSafe = true,
+        FailSafe = false,
         FailSafeTimer = 15, -- Phút từ lúc bắt đầu farm: FailSafe=true sẽ về Main Menu khi hết hạn.
 
         -- EquipWeapon bật đổi vũ khí; Weapon phải khớp tên vũ khí game hỗ trợ.
