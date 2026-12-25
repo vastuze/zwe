@@ -12,7 +12,7 @@
         Open2ndChest = true,
         AutoExecute = true,
         FailSafe = false,
-        FailSafeTimer = 15, -- Phút từ lúc bắt đầu farm: FailSafe=true sẽ về Main Menu khi hết hạn.
+        FailSafeTimer = 5, -- Phút từ lúc bắt đầu farm: FailSafe=true sẽ về Main Menu khi hết hạn.
 
         -- EquipWeapon bật đổi vũ khí; Weapon phải khớp tên vũ khí game hỗ trợ.
         EquipWeapon = false,
@@ -24,7 +24,7 @@
         Disable3dRendering = false, -- true tắt render 3D để giảm tải; không tắt logic farm.
         NoTitanLag = true, -- Tắt ParticleEmitter/Beam/Trail trong thư mục Titans trên client.
 
-        MissionTimer = 5, -- Giữ để tương thích config (5-60); KHÔNG còn dùng để tự về Lobby.
+        MissionTimer = 60, -- Giữ để tương thích config (5-60); KHÔNG còn dùng để tự về Lobby.
         MultiHit = 7, -- Tối đa 1-9 Nape được gửi trong một lượt đánh.
         InfiniteSpears = false, -- Chỉ đặt thuộc tính Spears phía client; không bảo đảm server chấp nhận.
 
