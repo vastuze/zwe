@@ -49,7 +49,7 @@
         AutoStartMap = "Chapel",
         AutoStartObjective = "Skirmish",
         AutoStartDifficulty = "Hardest",
-        AutoStartModifiers = {"No Perks", "No Skills", "No Memories", "Nightmare", "Oddball", "Injury Prone", "Chronic Injuries", "Glass Cannon", "Time Trial", "Fog", "Evolution", "Fatigue", },
+        AutoStartModifiers = {"No Perks", "No Skills", "No Memories", "Nightmare", "Oddball", "Injury Prone", "Chronic Injuries", "Glass Cannon", "Time Trial", "Fog", "Evolution",},
 
         AutoSpearQuests = false, -- Gửi cập nhật nhiệm vụ spear tower định kỳ trong mission.
 
