@@ -49,7 +49,7 @@
         AutoStartMap = "Chapel",
         AutoStartObjective = "Skirmish",
         AutoStartDifficulty = "Hardest",
-        AutoStartModifiers = {"No Perks", "No Skills", "No Memories", "Nightmare", "Oddball", "Injury Prone", "Chronic Injuries", "Glass Cannon", "Time Trial", "Fog", "Evolution", "Fatigue",},
+        AutoStartModifiers = {"No Perks", "No Skills", "No Memories", "Nightmare", "Oddball", "Injury Prone", "Chronic Injuries", "Glass Cannon", "Time Trial", "Fog", "Fatigue", "Evolution",},
 
         AutoSpearQuests = false, -- Gửi cập nhật nhiệm vụ spear tower định kỳ trong mission.
 
@@ -821,7 +821,7 @@
     -- Prestige = số thứ tự bậc theo TÊN hiển thị, không dùng index của Modules.Storage.Ranks
     -- (index đó lệch 1 bậc nên SERGEANT từng bị đọc thành 0).
     local PRESTIGE_BY_TAG = {
-        ENLIST = 0, CADET = 1, CORPORAL = 2, SERGEANT = 3, LIEUTENANT = 4, COMMANDER = 5,
+        ENLIST = 0, PRIVATE = 1, CORPORAL = 2, SERGEANT = 3, COMMANDER = 4, CAPTAIN = 5,
     }
     local PRESTIGE_TAG_BY_RANK = {}
     for tag, rank in pairs(PRESTIGE_BY_TAG) do PRESTIGE_TAG_BY_RANK[rank] = tag end
@@ -835,12 +835,13 @@
         -- phần sau Commander là bậc Prestige thực tế.
         local commanderRank = text:match("COMMANDER%s+(.+)$")
         local aliases = {
-            PRIVATE = 0,
+            PRIVATE = 1,
             CADET = 1,
             CORPORAL = 2,
             SERGEANT = 3,
             LIEUTENANT = 4,
-            COMMANDER = 5,
+            COMMANDER = 4,
+            CAPTAIN = 5,
         }
         if commanderRank and aliases[commanderRank] ~= nil then return aliases[commanderRank] end
         if aliases[text] ~= nil then return aliases[text] end
@@ -855,7 +856,7 @@
                     local mapped = PRESTIGE_BY_TAG[tag]
                     if mapped then return mapped end
                     if type(index) == "number" and index % 1 == 0 then
-                        return math.max(0, index - 1)
+                        return index
                     end
                 end
             end
@@ -2213,13 +2214,13 @@
         -- Chỉ ghi khi thật sự đọc được rank, và không bao giờ ghi thấp hơn rank đã lưu.
         if readValue ~= nil then
             local savedRank = env.AutoPrestigeRank and env.AutoPrestigeRank.rank
-            if type(savedRank) ~= "number" or readValue >= savedRank then saveRank(readValue) end
+            saveRank(readValue)
             rank = readValue
         elseif env.AutoPrestigeRank and type(env.AutoPrestigeRank.rank) == "number" then
             rank = env.AutoPrestigeRank.rank
         end
         if rank >= 5 then
-            print("[AUTO PRESTIGE] Highest rank reached (COMMANDER / Prestige 5).")
+            print("[AUTO PRESTIGE] Highest rank reached (CAPTAIN / Prestige 5).")
             return
         end
 
@@ -3149,7 +3150,8 @@
         if type(rank) ~= "number" or rank < 0 or rank ~= rank or rank % 1 ~= 0 then return end
         -- Prestige chỉ tăng, không bao giờ giảm. Một lần đọc lỗi ra 0 không được phép
         -- xoá rank thật (SERGEANT = 3) đã lưu.
-        if type(goldLedger.rank) == "number" and rank <= goldLedger.rank then return end
+        if type(goldLedger.rank) == "number" and rank <= goldLedger.rank
+            and lobbyPlaces[game.GameId] ~= game.PlaceId then return end
         goldLedger.rank = rank
         saveGold()
         print("[WEBHOOK] Da cap nhat Prestige: " .. tostring(rank))
@@ -3657,7 +3659,7 @@
                         local hasLevel = levelKnown and currentLvl >= targetLevel
                         local hasGold = (prestigeGold ~= nil and type(gold) == "number" and gold >= prestigeGold)
                         local nextCheck = prestigeCheckAt(player)
-                        local canCheck = TCFG.AutoPrestige and hasLevel and os.time() >= nextCheck
+                        local canCheck = TCFG.AutoPrestige and (hasLevel or (not levelKnown and os.time() >= nextCheck))
                         -- Không có writefile thì mốc chờ mất sau teleport: chỉ về Lobby khi
                         -- đã đọc chắc chắn Level >= 100, tránh lặp về Lobby mỗi trận.
                         if type(writefile) ~= "function" then canCheck = TCFG.AutoPrestige and hasLevel end
@@ -3671,12 +3673,7 @@
                                 print(string.format("[AUTO PRESTIGE] Đủ vàng Prestige (%s >= %s), Level chưa đọc được trong mission -> về Lobby kiểm tra (10 phút/lần).",
                                     tostring(gold), tostring(prestigeGold)))
                             end
-                            if stopMissionFarm then stopMissionFarm() end
-                            local post = remote("POST")
-                            if post then pcall(function() post:FireServer("Functions", "Teleport") end) end
-                            local get = remote("GET")
-                            if get then pcall(function() get:InvokeServer("Functions", "Teleport", "Lobby") end) end
-                            task.wait(5)
+                            leaveToLobby(false)
                             return
                         elseif prestigeGold ~= nil then
                             if levelKnown and currentLvl < targetLevel then
