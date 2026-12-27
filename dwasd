@@ -349,10 +349,8 @@
                 end
             end
         end
-        -- Khi Prestige panel chưa mở hoặc text UI đã đổi format, dùng Level live.
-        -- Game này dùng mốc Level 100 cho Prestige; server vẫn là nguồn xác nhận cuối.
-        local current = readPlayerLevel(player)
-        if type(current) == "number" and current > 0 then return 100, current end
+        -- Khi Prestige panel chưa mở hoặc text UI đã đổi format, trả nil để tryPrestige
+        -- thử gửi lệnh Prestige (server vẫn là nguồn xác nhận cuối), không chặn bằng mốc 100 đoán.
         return nil
     end
 
@@ -538,6 +536,10 @@
         return false
     end
 
+    local function inLobby()
+        return lobbyPlaces[game.GameId] == game.PlaceId
+    end
+
     local function goldBoostExpired(timer, player)
         if not configEnv.UseGoldBoost or not configEnv.GoldPotionHours or configEnv.GoldPotionHours <= 0 then
             timer.goldBoostSeen = false
@@ -590,6 +592,14 @@
         local player = Players.LocalPlayer
         local potential, values = readGradeIndex(player)
         local prestigeGoldTarget = prestigeTarget(player)
+        if prestigeGoldTarget == nil then
+            local liveRank = readGamePrestige(player)
+            if type(liveRank) ~= "number" then
+                local saved = env.AutoPrestigeRank
+                liveRank = type(saved) == "table" and saved.rank or nil
+            end
+            if type(liveRank) == "number" then prestigeGoldTarget = configuredPrestigeGold(liveRank) end
+        end
         local gradeVerified = type(potential) == "number"
         local isMaxGrade = gradeVerified and potential >= 15
         local gradeGoldTarget, targetGrade = nil, nil
@@ -2257,13 +2267,13 @@
         local currentLvl = readPlayerLevel(player)
         local requiredLevel, displayedLevel = readPrestigeLevelRequirement(player)
         currentLvl = displayedLevel or currentLvl
-        if type(currentLvl) ~= "number" or type(requiredLevel) ~= "number" then
-            print("[AUTO PRESTIGE] Prestige skipped: current/required Level could not be verified.")
-            return
-        end
-        if currentLvl < requiredLevel then
-            print(string.format("[AUTO PRESTIGE] Prestige skipped: Level %d / %d.", currentLvl, requiredLevel))
-            return
+        if type(currentLvl) == "number" and type(requiredLevel) == "number" then
+            if currentLvl < requiredLevel then
+                print(string.format("[AUTO PRESTIGE] Prestige skipped: Level %d / %d.", currentLvl, requiredLevel))
+                return
+            end
+        else
+            print("[AUTO PRESTIGE] Level/requirement chưa xác nhận; vẫn thử Prestige, server quyết định.")
         end
         if target > 0 and type(gold) == "number" and gold < target then
             print(string.format("[AUTO PRESTIGE] Prestige skipped: Vàng %s < mốc P%d = %s.",
@@ -3664,7 +3674,7 @@
                         -- đã đọc chắc chắn Level >= 100, tránh lặp về Lobby mỗi trận.
                         if type(writefile) ~= "function" then canCheck = TCFG.AutoPrestige and hasLevel end
 
-                        if prestigeGold ~= nil and canCheck and hasGold and not env.AutoPrestigeNotEligible then
+                        if prestigeGold ~= nil and TCFG.AutoPrestige and hasGold and not env.AutoPrestigeNotEligible then
                             setPrestigeCheckAt(player, os.time() + 600)
                             if levelKnown then
                                 print(string.format("[AUTO PRESTIGE] ĐÃ ĐẠT LEVEL %d & ĐỦ VÀNG (%s >= %s) ĐỂ PRESTIGE! Quay về Lobby!",
@@ -4703,6 +4713,16 @@
         -- Menu: select Slot A and request Lobby; never run Lobby UI in the menu.
         if not selectLobby() then
             print("[AUTO PRESTIGE] Re-run in Lobby: Upgrade All -> Grade -> mission.")
+            local menuSince = os.clock()
+            while inMission() == false and inLobby() == false do
+                task.wait(1)
+                if os.clock() - menuSince >= 300 then
+                    menuSince = os.clock()
+                    print("[AUTO PRESTIGE] Menu stuck over 5 minutes; retrying slot select + Lobby teleport.")
+                    local okSelect, result = pcall(selectLobby)
+                    if okSelect and result == true then break end
+                end
+            end
             return
         end
         local player = waitForValue(function() return Players.LocalPlayer end)
