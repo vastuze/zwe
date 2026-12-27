@@ -12,7 +12,7 @@
         Open2ndChest = true,
         AutoExecute = true,
         FailSafe = true,
-        FailSafeTimer = 15, -- Phút từ lúc bắt đầu farm: FailSafe=true sẽ về Main Menu khi hết hạn.
+        FailSafeTimer = 3, -- Phút từ lúc bắt đầu farm: FailSafe=true sẽ tự về Lobby khi hết hạn.
 
         -- EquipWeapon bật đổi vũ khí; Weapon phải khớp tên vũ khí game hỗ trợ.
         EquipWeapon = false,
@@ -116,7 +116,7 @@
     end
     TCFG.MissionTimer = num(TCFG.MissionTimer, 5, 5, 60)
     TCFG.MultiHit = math.floor(num(TCFG.MultiHit, 9, 1, 9))
-    TCFG.FailSafeTimer = num(TCFG.FailSafeTimer, 15, 5, 600)
+    TCFG.FailSafeTimer = num(TCFG.FailSafeTimer, 15, 1, 600)
     TCFG.AutoStartDelay = num(TCFG.AutoStartDelay, 15, 0, 600)
     TCFG.AutoSlotDelay = num(TCFG.AutoSlotDelay, 3, 1, 60)
     TCFG.HoverSpeed = num(TCFG.HoverSpeed, 2500, 1, 100000)
@@ -3445,17 +3445,59 @@
         local function leaveToLobby(toMenu)
             if stopMissionFarm then stopMissionFarm() end
             local post, get = remote("POST"), remote("GET")
-            if post and post:IsA("RemoteEvent") then pcall(function() post:FireServer("Functions", "Teleport") end) end
-            if get and get:IsA("RemoteFunction") then
-                local code = TCFG.PrivateServerCode
-                if type(code) ~= "string" or code == "" then code = configEnv.AccessCode or "F7D22889" end
-                if toMenu then
-                    pcall(function() get:InvokeServer("Functions", "Teleport", "Nil", code) end)
-                else
-                    pcall(function() get:InvokeServer("Functions", "Teleport", "Lobby", code) end)
+            local target = toMenu and "Nil" or "Lobby"
+            local deadline = os.clock() + 60
+            repeat
+                if post and post:IsA("RemoteEvent") then pcall(function() post:FireServer("Functions", "Teleport") end) end
+                if get and get:IsA("RemoteFunction") then
+                    pcall(function() get:InvokeServer("Functions", "Teleport", target) end)
+                end
+                task.wait(5)
+            until not inMission() or os.clock() >= deadline
+            if inMission() then
+                warn("[AUTO PRESTIGE] " .. target .. " teleport not confirmed after 60s.")
+            end
+        end
+
+        -- Xác nhận "Confirm you're still playing first!" để bỏ chặn AFK trên màn hình Rewards.
+        local function confirmStillPlaying()
+            local gui = player:FindFirstChild("PlayerGui")
+            if not gui then return end
+            for _, obj in ipairs(gui:GetDescendants()) do
+                if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and isVisible(obj)
+                    and tostring(obj.Text):lower():find("still playing", 1, true) then
+                    local button = obj
+                    while button and not button:IsA("GuiButton") do button = button.Parent end
+                    if button then
+                        if type(firesignal) == "function" then
+                            pcall(function() firesignal(button.MouseButton1Click) end)
+                        elseif type(getconnections) == "function" then
+                            local okC, conns = pcall(function() return getconnections(button.MouseButton1Click) end)
+                            if okC and type(conns) == "table" then
+                                for _, c in pairs(conns) do
+                                    if type(c.Fire) == "function" then pcall(function() c:Fire() end) end
+                                end
+                            end
+                        end
+                    else
+                        local input = game:GetService("VirtualInputManager")
+                        local pos = obj.AbsolutePosition + obj.AbsoluteSize / 2
+                        pcall(function()
+                            input:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
+                            task.wait(0.05)
+                            input:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
+                        end)
+                    end
+                    return true
                 end
             end
-            task.wait(5)
+            local input = game:GetService("VirtualInputManager")
+            pcall(function()
+                input:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+                task.wait(0.03)
+                input:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+            end)
+            return false
         end
         local function skipUI()
             local ui = path(player, {"PlayerGui", "Interface", "Skip"})
@@ -3576,14 +3618,26 @@
                 return fireButton(findRewardButton(rewards, "leave"))
             end
 
+            local function returnToLobby(rewards, reason)
+                print("[AUTO PRESTIGE] " .. reason .. "; returning to Lobby.")
+                if stopMissionFarm then stopMissionFarm() end
+                confirmStillPlaying()
+                leaveToLobby(false)
+            end
+
             local retryCount = 0
             local lastRetryTime = 0
+            local lastConfirm = 0
             while inMission() do
                 task.wait(0.2)
                 local rewards = path(player, {"PlayerGui", "Interface", "Rewards"})
                 local main = rewards and (rewards:FindFirstChild("Main") or rewards)
                 local shown = main and isVisible(main) or false
                 if shown then
+                    if os.clock() - lastConfirm >= 2 then
+                        lastConfirm = os.clock()
+                        pcall(confirmStillPlaying)
+                    end
                     if farm.lastCountedRewards ~= main then
                         farm.lastCountedRewards = main
                         farm.gamesDone = (farm.gamesDone or 0) + 1
@@ -3592,12 +3646,12 @@
                         if TCFG.LobbyReturn and farm.gamesDone >= TCFG.LobbyReturnAmount then
                             print("[TCFG] LobbyReturn reached (" .. farm.gamesDone .. " games); returning to Lobby.")
                             leaveToLobby(false)
-                            return
+                            if not inMission() then return end
                         end
                         if TCFG.MenuReturn and farm.gamesDone >= TCFG.MenuReturnAmount then
                             print("[TCFG] MenuReturn reached (" .. farm.gamesDone .. " games); returning to Menu.")
                             leaveToLobby(true)
-                            return
+                            if not inMission() then return end
                         end
                     end
                     -- Wait briefly for Rewards webhook / ledger to capture items
@@ -3684,7 +3738,7 @@
                                     tostring(gold), tostring(prestigeGold)))
                             end
                             leaveToLobby(false)
-                            return
+                            if not inMission() then return end
                         elseif prestigeGold ~= nil then
                             if levelKnown and currentLvl < targetLevel then
                                 logState("prestige", string.format("[AUTO PRESTIGE] Cày Prestige: Level hiện tại %d / %d. Chưa đủ Level -> Tiếp tục Retry!",
@@ -3724,18 +3778,9 @@
                             local stateText = stateLabel and stateLabel.Text or ""
                             print("[AUTO PRESTIGE] Đã gửi Retry " .. retryCount .. " lần nhưng trận không chạy lại"
                                 .. (stateText ~= "" and (" (" .. stateText .. ")") or "")
-                                .. ". Bấm LEAVE để về Lobby!")
-                            if stopMissionFarm then stopMissionFarm() end
-                            triggerLeaveButton(rewards)
-                            task.wait(5)
-                            if inMission() then
-                                local post = remote("POST")
-                                if post then pcall(function() post:FireServer("Functions", "Teleport") end) end
-                                local get = remote("GET")
-                                if get then pcall(function() get:InvokeServer("Functions", "Teleport", "Lobby") end) end
-                            end
-                            task.wait(5)
-                            return
+                                .. ". Leaving to Lobby.")
+                            returnToLobby(rewards, "Retry limit reached")
+                            if not inMission() then return end
                         end
 
                         -- Retry: ReplicatedStorage.Assets.Remotes.GET:InvokeServer("Functions", "Retry", "Add")
@@ -3748,6 +3793,10 @@
                                 if ok then
                                     print(string.format("[AUTO PRESTIGE] Retry remote lần %d -> %s",
                                         retryCount, tostring(res)))
+                                    if res == false then
+                                        returnToLobby(rewards, "Retry remote refused the finished match")
+                                        if not inMission() then return end
+                                    end
                                 else
                                     warn("[AUTO PRESTIGE] Retry remote lần " .. retryCount .. " lỗi: " .. tostring(res))
                                 end
@@ -3767,7 +3816,7 @@
         end)
         task.spawn(function()
             local lastLeaveCheck = 0
-            while active() do
+            while inMission() do
                 task.wait(0.5)
                 local now = os.clock()
                 if TCFG.Open2ndChest then
@@ -3808,9 +3857,10 @@
                     end
                 end
                 if TCFG.FailSafe and now - farm.missionStarted >= TCFG.FailSafeTimer * 60 then
-                    print("[TCFG] FailSafe triggered; returning to Main Menu.")
-                    leaveToLobby(true)
-                    return
+                    print("[TCFG] FailSafe triggered; returning to Lobby.")
+                    pcall(confirmStillPlaying)
+                    leaveToLobby(false)
+                    if not inMission() then return end
                 end
             end
         end)
