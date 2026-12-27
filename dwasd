@@ -4711,16 +4711,34 @@
         end
 
         -- Menu: select Slot A and request Lobby; never run Lobby UI in the menu.
-        if not selectLobby() then
+        local function requestLobbyTeleport()
+            local post, get = getRemote("POST"), getRemote("GET")
+            local code = TCFG.PrivateServerCode
+            if type(code) ~= "string" or code == "" then code = configEnv.AccessCode or "F7D22889" end
+            if post and post:IsA("RemoteEvent") then
+                pcall(function() post:FireServer("Functions", "Teleport") end)
+            end
+            if get and get:IsA("RemoteFunction") then
+                pcall(function() get:InvokeServer("Functions", "Teleport", "Nil", code) end)
+                task.wait(0.1)
+                pcall(function() get:InvokeServer("Functions", "Teleport", "Lobby", code) end)
+            end
+        end
+        local okSelect, selectResult = pcall(selectLobby)
+        local enteredLobby = okSelect and selectResult == true
+        if not okSelect then
+            warn("[AUTO PRESTIGE] selectLobby error (will retry in menu): " .. tostring(selectResult))
+        end
+        if not enteredLobby then
             print("[AUTO PRESTIGE] Re-run in Lobby: Upgrade All -> Grade -> mission.")
             local menuSince = os.clock()
             while inMission() == false and inLobby() == false do
                 task.wait(1)
-                if os.clock() - menuSince >= 300 then
+                if os.clock() - menuSince >= 120 then
                     menuSince = os.clock()
-                    print("[AUTO PRESTIGE] Menu stuck over 5 minutes; retrying slot select + Lobby teleport.")
-                    local okSelect, result = pcall(selectLobby)
-                    if okSelect and result == true then break end
+                    print("[AUTO PRESTIGE] Menu stuck over 2 minutes; teleporting to Town Central (Lobby)...")
+                    pcall(selectLobby)
+                    requestLobbyTeleport()
                 end
             end
             return
