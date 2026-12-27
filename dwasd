@@ -3771,18 +3771,8 @@
                             end
                         end
 
-                        -- Retry chỉ dùng RemoteFunction GET (không click / không firesignal nút Rewards).
-                        -- Màn Rewards còn hiện sau 8 lần gửi (~12 giây) = server không nhận -> LEAVE.
-                        if retryCount >= 8 then
-                            local stateLabel = path(main, {"Info", "State"})
-                            local stateText = stateLabel and stateLabel.Text or ""
-                            print("[AUTO PRESTIGE] Đã gửi Retry " .. retryCount .. " lần nhưng trận không chạy lại"
-                                .. (stateText ~= "" and (" (" .. stateText .. ")") or "")
-                                .. ". Leaving to Lobby.")
-                            returnToLobby(rewards, "Retry limit reached")
-                            if not inMission() then return end
-                        end
-
+                        -- Retry chỉ dùng RemoteFunction GET (không click nút Rewards).
+                        -- Tiếp tục gửi Retry định kỳ khi bảng Rewards còn hiện; nếu kẹt quá lâu thì FailSafeTimer sẽ tự đưa về Lobby.
                         -- Retry: ReplicatedStorage.Assets.Remotes.GET:InvokeServer("Functions", "Retry", "Add")
                         if TCFG.AutoRetry and os.clock() - lastRetryTime >= 1.5 then
                             lastRetryTime = os.clock()
@@ -3793,10 +3783,6 @@
                                 if ok then
                                     print(string.format("[AUTO PRESTIGE] Retry remote lần %d -> %s",
                                         retryCount, tostring(res)))
-                                    if res == false then
-                                        returnToLobby(rewards, "Retry remote refused the finished match")
-                                        if not inMission() then return end
-                                    end
                                 else
                                     warn("[AUTO PRESTIGE] Retry remote lần " .. retryCount .. " lỗi: " .. tostring(res))
                                 end
