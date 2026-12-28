@@ -935,7 +935,7 @@
 
         -- 1. Try getconnections (firing active handlers directly without mouse)
         if type(getconnections) == "function" then
-            for _, eventName in ipairs({"Activated", "MouseButton1Click", "MouseButton1Down"}) do
+            local function fireConns(eventName)
                 local ok, handlers = pcall(function() return getconnections(button[eventName]) end)
                 if ok and type(handlers) == "table" and #handlers > 0 then
                     for _, connection in pairs(handlers) do
@@ -945,6 +945,11 @@
                     end
                 end
             end
+            fireConns("MouseButton1Down")
+            task.wait(0.02)
+            fireConns("MouseButton1Up")
+            fireConns("MouseButton1Click")
+            fireConns("Activated")
         end
 
         -- 2. Try firesignal full sequence directly on the instance (no cursor movement)
@@ -3469,24 +3474,35 @@
                     local button = obj
                     while button and not button:IsA("GuiButton") do button = button.Parent end
                     if button then
-                        if type(firesignal) == "function" then
-                            pcall(function() firesignal(button.MouseButton1Click) end)
-                        elseif type(getconnections) == "function" then
-                            local okC, conns = pcall(function() return getconnections(button.MouseButton1Click) end)
+                        local function fireConns(eventName)
+                            if type(getconnections) ~= "function" then return end
+                            local okC, conns = pcall(function() return getconnections(button[eventName]) end)
                             if okC and type(conns) == "table" then
                                 for _, c in pairs(conns) do
-                                    if type(c.Fire) == "function" then pcall(function() c:Fire() end) end
+                                    if c.Enabled ~= false and type(c.Fire) == "function" then
+                                        pcall(function() c:Fire() end)
+                                    end
                                 end
                             end
                         end
+                        if type(firesignal) == "function" then
+                            pcall(function() firesignal(button.MouseButton1Down) end)
+                            task.wait(0.05)
+                            pcall(function() firesignal(button.MouseButton1Up) end)
+                            pcall(function() firesignal(button.MouseButton1Click) end)
+                            pcall(function() firesignal(button.Activated) end)
+                        end
+                        fireConns("MouseButton1Down")
+                        task.wait(0.05)
+                        fireConns("MouseButton1Up")
+                        fireConns("MouseButton1Click")
+                        fireConns("Activated")
                     else
                         local input = game:GetService("VirtualInputManager")
                         local pos = obj.AbsolutePosition + obj.AbsoluteSize / 2
-                        pcall(function()
-                            input:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
-                            task.wait(0.05)
-                            input:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
-                        end)
+                        pcall(function() input:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1) end)
+                        task.wait(0.05)
+                        pcall(function() input:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1) end)
                     end
                     return true
                 end
