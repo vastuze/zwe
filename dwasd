@@ -3818,9 +3818,29 @@
         end)
         task.spawn(function()
             local lastLeaveCheck = 0
+            local lastPromptCheck = 0
+            local function hasStillPlayingPrompt()
+                if player:GetAttribute("Prompt") == true then return true end
+                local gui = player:FindFirstChild("PlayerGui")
+                if not gui then return false end
+                for _, obj in ipairs(gui:GetDescendants()) do
+                    if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and isVisible(obj)
+                        and tostring(obj.Text):lower():find("still playing", 1, true) then
+                        return true
+                    end
+                end
+                return false
+            end
             while inMission() do
                 task.wait(0.5)
                 local now = os.clock()
+                if player:GetAttribute("Prompt") == true or (now - lastPromptCheck >= 1 and hasStillPlayingPrompt()) then
+                    lastPromptCheck = now
+                    print("[AUTO PRESTIGE] AFK Prompt detected in mission; returning to Lobby.")
+                    pcall(confirmStillPlaying)
+                    leaveToLobby(false)
+                    if not inMission() then return end
+                end
                 if TCFG.Open2ndChest then
                     local chests = path(player, {"PlayerGui", "Interface", "Chests"})
                     if chests and isVisible(chests)
