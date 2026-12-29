@@ -483,8 +483,8 @@
         if type(potential) ~= "number" then
             pcall(function()
                 local SharedModule = ReplicatedStorage:FindFirstChild("Modules")
-                    and ReplicatedStorage.Modules:FindFirstChild("Shared")
-                    and ReplicatedStorage.Modules.Shared:FindFirstChild("Shared")
+                    and (ReplicatedStorage.Modules:FindFirstChild("Utilities") and ReplicatedStorage.Modules.Utilities:FindFirstChild("Shared")
+                        or ReplicatedStorage.Modules:FindFirstChild("Shared") and ReplicatedStorage.Modules.Shared:FindFirstChild("Shared"))
                 if SharedModule then
                     local pot = require(SharedModule).Get_Potential(nil, p)
                     if type(pot) == "number" then potential = pot end
@@ -794,7 +794,9 @@
 
         local potential
         pcall(function()
-            local shared = require(ReplicatedStorage.Modules.Shared.Shared)
+            local mod = (ReplicatedStorage.Modules:FindFirstChild("Utilities") and ReplicatedStorage.Modules.Utilities:FindFirstChild("Shared"))
+                or (ReplicatedStorage.Modules:FindFirstChild("Shared") and ReplicatedStorage.Modules.Shared:FindFirstChild("Shared"))
+            local shared = mod and require(mod)
             if type(shared) == "table" and type(shared.Get_Potential) == "function" then
                 local pot = shared.Get_Potential(nil, p)
                 if type(pot) == "number" then potential = pot end
@@ -802,7 +804,9 @@
         end)
         if type(potential) ~= "number" then
             pcall(function()
-                local eq = require(ReplicatedStorage.Modules["User Interface"].Equipment)
+                local mod = (ReplicatedStorage.Modules:FindFirstChild("Waves") and ReplicatedStorage.Modules.Waves:FindFirstChild("Equipment"))
+                    or (ReplicatedStorage.Modules:FindFirstChild("User Interface") and ReplicatedStorage.Modules["User Interface"]:FindFirstChild("Equipment"))
+                local eq = mod and require(mod)
                 if type(eq) == "table" and type(eq.Potential) == "number" then potential = eq.Potential end
             end)
         end
@@ -1158,14 +1162,22 @@
 
         if type(gold) == "number" and type(writefile) == "function" then
             pcall(function()
+                local HttpService = game:GetService("HttpService")
                 local goldFile = "rewards_gold_" .. tostring(game.GameId) .. "_" .. tostring(player.UserId) .. ".json"
-                local gData = {
-                    userId = player.UserId,
-                    gameId = game.GameId,
-                    balance = gold,
-                    gems = lastData.Gems or (liveData and liveData.Currency and liveData.Currency.Gems),
-                }
-                writefile(goldFile, game:GetService("HttpService"):JSONEncode(gData))
+                local gData = {}
+                if type(readfile) == "function" then
+                    local okRead, existing = pcall(function() return HttpService:JSONDecode(readfile(goldFile)) end)
+                    if okRead and type(existing) == "table" then gData = existing end
+                end
+                gData.userId = player.UserId
+                gData.gameId = game.GameId
+                gData.balance = gold
+                local newGems = lastData.Gems or (liveData and liveData.Currency and liveData.Currency.Gems)
+                if type(newGems) == "number" then gData.gems = newGems end
+                local watcher = configEnv.AutoPrestigeRewardsWatcher
+                if watcher and watcher.grade and not gData.grade then gData.grade = watcher.grade() end
+                if watcher and watcher.rank and not gData.rank then gData.rank = watcher.rank() end
+                writefile(goldFile, HttpService:JSONEncode(gData))
                 print(string.format("[AUTO PRESTIGE] Da cap nhat so du Vang sau khi nang cap: %s", tostring(gold)))
             end)
         end
@@ -1933,8 +1945,8 @@
         if not gradeIndex then
             pcall(function()
                 local SharedModule = ReplicatedStorage:FindFirstChild("Modules")
-                    and ReplicatedStorage.Modules:FindFirstChild("Shared")
-                    and ReplicatedStorage.Modules.Shared:FindFirstChild("Shared")
+                    and (ReplicatedStorage.Modules:FindFirstChild("Utilities") and ReplicatedStorage.Modules.Utilities:FindFirstChild("Shared")
+                        or ReplicatedStorage.Modules:FindFirstChild("Shared") and ReplicatedStorage.Modules.Shared:FindFirstChild("Shared"))
                 if SharedModule then
                     local Shared = require(SharedModule)
                     local pot = (lastData and Shared.Get_Potential(nil, player, lastData))
