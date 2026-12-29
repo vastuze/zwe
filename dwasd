@@ -23,6 +23,7 @@
         HeightAboveTitan = 200, -- Độ cao trên Nape/titan; có thể chỉnh 100, 150, 250...
         Disable3dRendering = false, -- true tắt render 3D để giảm tải; không tắt logic farm.
         NoTitanLag = true, -- Tắt ParticleEmitter/Beam/Trail trong thư mục Titans trên client.
+        FPSBoost = true, -- Xóa texture/decal/hiệu ứng, đưa part về SmoothPlastic để tăng FPS.
 
         MissionTimer = 5, -- Giữ để tương thích config (5-60); KHÔNG còn dùng để tự về Lobby.
         MultiHit = 7, -- Tối đa 1-9 Nape được gửi trong một lượt đánh.
@@ -58,17 +59,18 @@
         AutoUpgrade = true,
         AutoPrestige = true,
         PrestigeBoost = "Gold Boost",
-        PrestigeGold1 = 1,
-        PrestigeGold2 = 1,
-        PrestigeGold3 = 1,
+        PrestigeGold1 = 200000000,
+        PrestigeGold2 = 400000000,
+        PrestigeGold3 = 600000000,
         PrestigeGold4 = 800000000,
         PrestigeGold5 = 1000000000,
 
         -- Boosts là tên vật phẩm chính xác. Có Gold Boost thì hết boost vẫn có thể kích hoạt về Lobby.
         -- XP Boost chỉ mua khi Prestige <= XPBoostMaxPrestige; từ Prestige 4 chỉ dùng Gold Boost.
         AutoBoosts = true,
-        Boosts = {"2x Gold Boost [2h]", "2x XP Boost [2h]"},
-        XPBoost = "2x XP Boost [2h]",
+        UseXPBoost = false,
+        Boosts = {"2x Gold Boost [2h]"},
+        XPBoost = "",
         XPBoostMaxPrestige = 3,
         BoostPurchaseCurrency = "Canes", -- "Gems", "Canes" hoặc "Auto" (chọn loại rẻ hơn/đủ tiền, hết thì đổi sang loại kia).
 
@@ -127,7 +129,7 @@
     if type(TCFG.Skills) ~= "table" then TCFG.Skills = {} end
     if type(TCFG.Boosts) ~= "table" then TCFG.Boosts = {} end
     TCFG.XPBoostMaxPrestige = math.floor(num(TCFG.XPBoostMaxPrestige, 3, 0, 5))
-    if type(TCFG.XPBoost) ~= "string" or TCFG.XPBoost == "" then TCFG.XPBoost = "2x XP Boost [2h]" end
+    if type(TCFG.XPBoost) ~= "string" then TCFG.XPBoost = "" end
     if type(TCFG.AutoStartModifiers) ~= "table" then TCFG.AutoStartModifiers = {} end
     if type(TCFG.PerksToDelete) ~= "table" then TCFG.PerksToDelete = {} end
     TCFG.Slot = string.upper(tostring(TCFG.Slot or "A"))
@@ -1206,11 +1208,37 @@
         return lastData, newPotential, totalUpgrades
     end
 
+    local function skillCounterFile(player)
+        return "auto_skill_games_" .. tostring(game.GameId) .. "_" .. tostring(player.UserId) .. ".json"
+    end
+    local function readSkillCounter(player)
+        if type(readfile) ~= "function" then return {games = 0} end
+        local ok, data = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(readfile(skillCounterFile(player)))
+        end)
+        if ok and type(data) == "table" and type(data.games) == "number" then
+            return data
+        end
+        return {games = 0}
+    end
+    local function writeSkillCounter(player, data)
+        if type(writefile) ~= "function" then return end
+        pcall(function()
+            writefile(skillCounterFile(player), game:GetService("HttpService"):JSONEncode(data))
+        end)
+    end
+
     -- Mở skill point theo configEnv.SkillChain (gọi sau khi nâng Grade ở Lobby).
     local function unlockSkillChain(player)
         if not TCFG.AutoSkillTree then return end
         local chain = configEnv.SkillChain
         if type(chain) ~= "table" or #chain == 0 then return end
+        local skillState = readSkillCounter(player)
+        if type(skillState.lastUnlockAt) == "number" and (skillState.games - skillState.lastUnlockAt) < 10 then
+            print(string.format("[SKILL] Bo qua unlock skill (cho du 10 van: %d/10).",
+                math.max(0, skillState.games - skillState.lastUnlockAt)))
+            return
+        end
         local assets = ReplicatedStorage:FindFirstChild("Assets")
         local remotes = assets and assets:FindFirstChild("Remotes")
         local Event = remotes and remotes:FindFirstChild("GET")
@@ -1226,30 +1254,61 @@
             pcall(function() skills = require(skillsModule) end)
             if type(skills) == "table" and skills.Info then skills = skills.Info end
         end
-        local opened, refused, errors = 0, 0, 0
+        local unlocked = {}
+        pcall(function()
+            local data = readLiveData(player)
+            local slot = type(data) == "table" and type(data.Slots) == "table" and data.Current_Slot
+                and (data.Slots[data.Current_Slot] or data.Slots[tostring(data.Current_Slot)]) or nil
+            local function collectSkills(tbl)
+                if type(tbl) ~= "table" then return end
+                for k, v in pairs(tbl) do
+                    if type(k) == "number" and (type(v) == "string" or type(v) == "number") then
+                        unlocked[tostring(v)] = true
+                    elseif v == true or type(v) == "number" and v > 0 or type(v) == "table" then
+                        unlocked[tostring(k)] = true
+                    end
+                end
+            end
+            for _, src in ipairs({slot, data}) do
+                if type(src) == "table" then
+                    collectSkills(src.Skills)
+                    collectSkills(src.Unlocked_Skills)
+                    collectSkills(src.Skills_Unlocked)
+                    collectSkills(src.Skill_Tree)
+                end
+            end
+        end)
+
+        local opened, skipped, refused, errors = 0, 0, 0, 0
         for _, id in ipairs(chain) do
             local key = tostring(id)
-            local def = type(skills) == "table" and skills[key] or nil
-            local label = def and (key .. " (" .. tostring(def.Tag) .. ")") or key
-            local packed = table.pack(pcall(function() return Event:InvokeServer("Equipment", "Unlock", {key}) end))
-            if not packed[1] then
-                errors = errors + 1
-                warn("[SKILL] Unlock " .. label .. " errored: " .. tostring(packed[2]))
+            if unlocked[key] then
+                skipped = skipped + 1
             else
-                errors = 0
-                local parts = {}
-                for index = 2, packed.n do parts[#parts + 1] = tostring(packed[index]) end
-                print("[SKILL] Unlock " .. label .. " -> " .. (#parts > 0 and table.concat(parts, ", ") or "no return"))
-                if packed[2] == false then refused = refused + 1 else opened = opened + 1 end
+                local def = type(skills) == "table" and skills[key] or nil
+                local label = def and (key .. " (" .. tostring(def.Tag) .. ")") or key
+                local packed = table.pack(pcall(function() return Event:InvokeServer("Equipment", "Unlock", {key}) end))
+                if not packed[1] then
+                    errors = errors + 1
+                    warn("[SKILL] Unlock " .. label .. " errored: " .. tostring(packed[2]))
+                else
+                    errors = 0
+                    local parts = {}
+                    for index = 2, packed.n do parts[#parts + 1] = tostring(packed[index]) end
+                    print("[SKILL] Unlock " .. label .. " -> " .. (#parts > 0 and table.concat(parts, ", ") or "no return"))
+                    if packed[2] == false then refused = refused + 1 else opened = opened + 1 end
+                end
+                if errors >= 3 then
+                    warn("[SKILL] Remote Unlock loi 3 lan lien tiep; dung chain luot nay.")
+                    break
+                end
+                task.wait(0.25)
             end
-            if errors >= 3 then
-                warn("[SKILL] Remote Unlock loi 3 lan lien tiep; dung chain luot nay.")
-                break
-            end
-            task.wait(0.25)
         end
-        print(string.format("[SKILL] Ket qua: mo %d | bi tu choi %d | loi %d (tong %d node). Thieu point thi farm tiep roi thu lai luot Lobby sau.",
-            opened, refused, errors, #chain))
+        print(string.format("[SKILL] Ket qua: mo %d | da co %d | bi tu choi %d | loi %d (tong %d node). Se thu lai sau 10 van.",
+            opened, skipped, refused, errors, #chain))
+        skillState.lastUnlockAt = skillState.games
+        writeSkillCounter(player, skillState)
     end
 
     local function getRemote(name)
@@ -1522,8 +1581,8 @@
             prestige = type(saved) == "table" and saved.rank or nil
         end
         local maxXpPrestige = TCFG.XPBoostMaxPrestige or 3
-        -- Prestige chưa đọc được thì vẫn mua XP Boost; chỉ bỏ khi biết chắc đã vượt mốc.
-        local xpAllowed = type(prestige) ~= "number" or prestige <= maxXpPrestige
+        -- Prestige chưa đọc được thì vẫn mua XP Boost; chỉ bỏ khi biết chắc đã vượt mốc hoặc UseXPBoost=false.
+        local xpAllowed = TCFG.UseXPBoost ~= false and (type(prestige) ~= "number" or prestige <= maxXpPrestige)
         local tags, seen, hasXpTag = {}, {}, false
         for _, wantedTag in ipairs(TCFG.Boosts) do
             local tag = tostring(wantedTag)
@@ -1533,8 +1592,8 @@
                 if isXpBoostTag(tag) then hasXpTag = true end
             end
         end
-        local xpTag = tostring(TCFG.XPBoost or "2x XP Boost [2h]")
-        if xpAllowed and not hasXpTag then tags[#tags + 1] = xpTag end
+        local xpTag = tostring(TCFG.XPBoost or "")
+        if xpAllowed and not hasXpTag and xpTag ~= "" then tags[#tags + 1] = xpTag end
         if #tags == 0 then return end
         local remote = getRemote("GET")
         if not remote then return end
@@ -2436,6 +2495,27 @@
             ))
             print("=======================================================")
             saveRank(newRank)
+            writeSkillCounter(player, {games = readSkillCounter(player).games, lastUnlockAt = nil})
+            pcall(function()
+                local QuestStorage = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Storage"):WaitForChild("Quest"))
+                local claimed = 0
+                for _, group in pairs(QuestStorage) do
+                    if type(group) == "table" and type(group.Quests) == "table" then
+                        for _, q in ipairs(group.Quests) do
+                            if type(q.Tag) == "string" and q.Tag ~= "" then
+                                local qOk, qRes = pcall(function()
+                                    return Event:InvokeServer("Functions", "Quest", q.Tag, "Main")
+                                end)
+                                if qOk and qRes ~= false and qRes ~= nil then
+                                    claimed = claimed + 1
+                                end
+                                task.wait(0.1)
+                            end
+                        end
+                    end
+                end
+                print(string.format("[AUTO PRESTIGE] Claim All Main Quest sau Prestige: %d quest.", claimed))
+            end)
             configurePostPrestigeMission()
             sendLobbyResult("PRESTIGE SUCCESS", {
                 {name = "New Prestige Rank", value = tostring(newRank), inline = true},
@@ -3678,6 +3758,11 @@
                     if farm.lastCountedRewards ~= main then
                         farm.lastCountedRewards = main
                         farm.gamesDone = (farm.gamesDone or 0) + 1
+                        pcall(function()
+                            local s = readSkillCounter(player)
+                            s.games = (tonumber(s.games) or 0) + 1
+                            writeSkillCounter(player, s)
+                        end)
                         local stateLabel = path(main, {"Info", "State"})
                         pcall(recordStatTracking, stateLabel and stateLabel.Text or "Completed")
                         if TCFG.LobbyReturn and farm.gamesDone >= TCFG.LobbyReturnAmount then
@@ -4763,7 +4848,174 @@
         error("Lobby UI initialization timed out; no purchase started.")
     end
 
+    local function applyFPSBoost()
+        if not TCFG.FPSBoost then return end
+        local fpsEnv = type(getgenv) == "function" and getgenv() or _G
+        if fpsEnv.AutoPrestigeFPSBoostApplied then return end
+        fpsEnv.AutoPrestigeFPSBoostApplied = true
+
+        local Lighting = game:GetService("Lighting")
+        local SoundService = game:GetService("SoundService")
+        pcall(function()
+            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+            local ugs = UserSettings():GetService("UserGameSettings")
+            ugs.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
+            ugs.MasterVolume = 0
+        end)
+        pcall(function()
+            SoundService.AmbientReverb = Enum.ReverbType.NoReverb
+        end)
+        pcall(function()
+            Lighting.GlobalShadows = false
+            Lighting.FogEnd = 9e9
+            Lighting.Brightness = 2
+            Lighting.ClockTime = 14
+            Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+            Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
+            Lighting.EnvironmentDiffuseScale = 0
+            Lighting.EnvironmentSpecularScale = 0
+            Lighting.ShadowSoftness = 0
+        end)
+        for _, v in ipairs(Lighting:GetDescendants()) do
+            pcall(function()
+                if v:IsA("PostEffect") or v:IsA("BloomEffect") or v:IsA("BlurEffect")
+                    or v:IsA("ColorCorrectionEffect") or v:IsA("SunRaysEffect")
+                    or v:IsA("DepthOfFieldEffect") then
+                    v.Enabled = false
+                elseif v:IsA("Atmosphere") or v:IsA("Sky") then
+                    v:Destroy()
+                end
+            end)
+        end
+
+        pcall(function()
+            local terrain = workspace:FindFirstChildOfClass("Terrain")
+            if terrain then
+                terrain.WaterWaveSize = 0
+                terrain.WaterWaveSpeed = 0
+                terrain.WaterReflectance = 0
+                terrain.WaterTransparency = 0
+                local clouds = terrain:FindFirstChildOfClass("Clouds")
+                if clouds then clouds:Destroy() end
+                if type(sethiddenproperty) == "function" then
+                    pcall(sethiddenproperty, terrain, "Decoration", false)
+                end
+            end
+        end)
+
+        local function stripWorld(obj)
+            pcall(function()
+                if obj:IsA("BasePart") then
+                    obj.Material = Enum.Material.SmoothPlastic
+                    obj.Reflectance = 0
+                    obj.CastShadow = false
+                    if obj:IsA("MeshPart") then
+                        obj.TextureID = ""
+                    end
+                elseif obj:IsA("SpecialMesh") then
+                    obj.TextureId = ""
+                elseif obj:IsA("Sound") then
+                    obj.Volume = 0
+                    obj:Stop()
+                elseif obj:IsA("SurfaceGui") then
+                    obj.Enabled = false
+                elseif obj:IsA("Texture") or obj:IsA("Decal") or obj:IsA("SurfaceAppearance")
+                    or obj:IsA("Shirt") or obj:IsA("Pants") or obj:IsA("ShirtGraphic")
+                    or obj:IsA("Accessory") or obj:IsA("PointLight") or obj:IsA("SpotLight")
+                    or obj:IsA("SurfaceLight") or obj:IsA("Highlight") then
+                    obj:Destroy()
+                elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+                    or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+                    obj.Enabled = false
+                end
+            end)
+        end
+
+        local function stripGui(obj)
+            pcall(function()
+                if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+                    obj.Image = ""
+                elseif obj:IsA("UIGradient") or obj:IsA("UIStroke") then
+                    obj.Enabled = false
+                elseif obj:IsA("ViewportFrame") or obj:IsA("VideoFrame") then
+                    obj.Visible = false
+                elseif obj:IsA("Sound") then
+                    obj.Volume = 0
+                    obj:Stop()
+                end
+            end)
+        end
+
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            stripWorld(obj)
+        end
+        workspace.DescendantAdded:Connect(function(obj)
+            if TCFG.FPSBoost then
+                task.defer(stripWorld, obj)
+            end
+        end)
+
+        local player = Players.LocalPlayer
+        local gui = player and player:FindFirstChild("PlayerGui")
+        if gui then
+            for _, obj in ipairs(gui:GetDescendants()) do
+                stripGui(obj)
+            end
+            gui.DescendantAdded:Connect(function(obj)
+                if TCFG.FPSBoost then
+                    task.defer(stripGui, obj)
+                end
+            end)
+        end
+        print("[TCFG] FPSBoost Ultra enabled.")
+    end
+
+    local function startTutorialConfirmWatcher()
+        local tutEnv = type(getgenv) == "function" and getgenv() or _G
+        if tutEnv.AutoPrestigeTutorialWatcher then return end
+        tutEnv.AutoPrestigeTutorialWatcher = true
+        task.spawn(function()
+            while true do
+                task.wait(0.5)
+                pcall(function()
+                    local player = Players.LocalPlayer
+                    local gui = player and player:FindFirstChild("PlayerGui")
+                    local interface = gui and gui:FindFirstChild("Interface")
+                    local tutorial = interface and interface:FindFirstChild("Tutorial")
+                    if not tutorial or not isVisible(tutorial) then return end
+                    local prompt = tutorial:FindFirstChild("Prompt") or tutorial
+                    local btn = prompt:FindFirstChild("Prompt_Close")
+                        or tutorial:FindFirstChild("Prompt_Close", true)
+                    if not (btn and btn:IsA("GuiButton") and isVisible(btn)) then
+                        btn = nil
+                        for _, obj in ipairs(tutorial:GetDescendants()) do
+                            if obj:IsA("GuiButton") and isVisible(obj) then
+                                local text = (obj:IsA("TextButton") and obj.Text or ""):lower()
+                                local title = obj:FindFirstChild("Title")
+                                local titleText = (title and title:IsA("TextLabel") and title.Text or ""):lower()
+                                local combined = text .. " " .. titleText
+                                if combined:find("confirm", 1, true)
+                                    or combined:find("xác nhận", 1, true)
+                                    or combined:find("xac nhan", 1, true) then
+                                    btn = obj
+                                    break
+                                end
+                            end
+                        end
+                    end
+                    if btn then
+                        click(btn)
+                        print("[AUTO PRESTIGE] Auto confirmed Tutorial/Prestige prompt.")
+                        task.wait(0.5)
+                    end
+                end)
+            end
+        end)
+    end
+
     local function runPrestigeFlow()
+        applyFPSBoost()
+        startTutorialConfirmWatcher()
         local flowEnv = type(getgenv) == "function" and getgenv() or _G
         if not flowEnv.AutoPrestigeMenuStarted then flowEnv.AutoPrestigeMenuStarted = os.clock() end
         -- A new execution resumes the appropriate branch after each place teleport.
