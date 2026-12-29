@@ -2956,7 +2956,8 @@
                 local multiplier = boost:GetAttribute("Multiplier")
                 local base = type(multiplier) == "number" and multiplier >= 0 and multiplier < math.huge
                     and multiplier or nil
-                local suffix = "\nBase: " .. (base and (tostring(base) .. "x") or "?")
+                local formattedBase = base and string.format("%.3f", base):gsub("%.?0+$", "") or "?"
+                local suffix = "\nBase: " .. formattedBase .. (base and "x" or "")
                 lines[#lines + 1] = boost.Name .. ": " .. goldPotionText(boost.Name):gsub("\n", " - ") .. suffix
             end
         end
@@ -3045,9 +3046,17 @@
         local canesBalance = goldLedger.eventBalances.Canes
         local canesOK, currentCanes = pcall(getCurrencyBalance, player, "Canes")
         if canesOK and validBalance(currentCanes) then canesBalance = currentCanes end
+        if not validBalance(canesBalance) then
+            local attrCanes = tonumber(player:GetAttribute("Canes"))
+            if validBalance(attrCanes) then canesBalance = attrCanes end
+        end
         if not validBalance(gemBalance) then
             local balanceOK, balance = pcall(getCurrencyBalance, player, "Gems")
             if balanceOK and validBalance(balance) then gemBalance = balance end
+            if not validBalance(gemBalance) then
+                local attrGems = tonumber(player:GetAttribute("Gems"))
+                if validBalance(attrGems) then gemBalance = attrGems end
+            end
         end
         if not validBalance(goldBalance) then
             local balanceOK, balance = pcall(getCurrencyBalance, player, "Gold")
