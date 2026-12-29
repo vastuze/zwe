@@ -69,7 +69,7 @@
         -- XP Boost chỉ mua khi Prestige <= XPBoostMaxPrestige; từ Prestige 4 chỉ dùng Gold Boost.
         AutoBoosts = true,
         UseXPBoost = false,
-        Boosts = {"2x Gold Boost [2h]"},
+        Boosts = {"2x Gold Boost [2h]", "2x Luck Boost [2h]"},
         XPBoost = "",
         XPBoostMaxPrestige = 3,
         BoostPurchaseCurrency = "Canes", -- "Gems", "Canes" hoặc "Auto" (chọn loại rẻ hơn/đủ tiền, hết thì đổi sang loại kia).
@@ -2891,15 +2891,16 @@
             if env.AutoPrestigeRewardsWatcher ~= watcher or not visible(main) then return end
             local frame = item:FindFirstChild("Main")
             local icon = childPath(item, {"Main", "Inner", "Icon"})
+            local iconImage = icon and ((icon.Image ~= "" and icon.Image) or icon:GetAttribute("OriginalImage")) or ""
             local cached = hoverNames[item]
-            if frame and (not cached or cached.icon ~= (icon and icon.Image)) then
+            if frame and (not cached or cached.icon ~= iconImage) then
                 -- Shared tooltip: hover/read each tile in a single fast pass.
                 fireHover(frame, "MouseLeave")
                 local name
                 local ok = pcall(function()
                     local before = textSnapshot(root)
                     if not fireHover(frame, "MouseEnter") then return end
-                    task.wait(0.1)
+                    task.wait(0.15)
                     if not visible(main) then return end
                     name = chooseTooltip(before, textSnapshot(root))
                         or legacyHoverName(root:FindFirstChild("Interface"))
@@ -2908,7 +2909,7 @@
                 end)
                 fireHover(frame, "MouseLeave")
                 if ok and name then
-                    hoverNames[item] = {icon = icon and icon.Image, name = name}
+                    hoverNames[item] = {icon = iconImage, name = name}
                     print("[WEBHOOK] Hover " .. item.Name .. " -> " .. name)
                 else
                     warn("[WEBHOOK] Chua doc duoc tooltip cua " .. item.Name .. "; can kiem tra Effects.Hover / getconnections.")
@@ -2960,14 +2961,15 @@
                     local icon = inner:FindFirstChild("Icon")
                     local amount = quantity and quantity.Text or "1"
                     local name = item:GetAttribute("ItemName") or item:GetAttribute("RewardName")
+                    local iconImage = icon and ((icon.Image ~= "" and icon.Image) or icon:GetAttribute("OriginalImage")) or ""
                     local cached = hoverNames[item]
-                    if (type(name) ~= "string" or name == "") and cached and cached.icon == (icon and icon.Image) then name = cached.name end
+                    if (type(name) ~= "string" or name == "") and cached and cached.icon == iconImage then name = cached.name end
                     local buttonLabel = isButtonLabel(name)
                     if buttonLabel then name = nil end
-                    local resolved = currencyName(item, icon)
+                    local resolved = currencyName(item, iconImage ~= "" and {Image = iconImage} or icon)
                     if resolved then name, buttonLabel = resolved, false end
                     if type(name) ~= "string" or name == "" then name = "Chua ro ten [" .. item.Name .. "]" end
-                    keys[#keys + 1] = item.Name .. ":" .. tostring(amount) .. ":" .. tostring(icon and icon.Image)
+                    keys[#keys + 1] = item.Name .. ":" .. tostring(amount) .. ":" .. tostring(iconImage)
                     if not buttonLabel then
                         local lowerName = cleanText(name):lower()
                         local number = parseNumber(amount)
@@ -3179,15 +3181,21 @@
         for _, row in ipairs(rows) do
             local haystack = row:lower()
             if not haystack:find(" starting (", 1, true) and not haystack:find(" retry (", 1, true) then
-                if goldSummary and row:match("^%+[%d,]+ Gold$") then
-                    row = goldSummary.goldLine or row
+                if row:match("^%+[%d,]+ Gold$") then
+                    if goldSummary and goldSummary.goldLine then
+                        row = goldSummary.goldLine
+                    elseif type(goldBalance) == "number" then
+                        local amt = row:match("^%+([%d,]+) Gold$")
+                        row = "+" .. amt .. " Gold (Total: " .. formatNumber(goldBalance) .. ")"
+                    end
+                elseif row:match("^%+[%d,]+ Gems$") then
+                    if goldSummary and goldSummary.gemsLine then
+                        row = goldSummary.gemsLine
+                    elseif type(gemBalance) == "number" then
+                        local amt = row:match("^%+([%d,]+) Gems$")
+                        row = "+" .. amt .. " Gems (Total: " .. formatNumber(gemBalance) .. ")"
+                    end
                 end
-                if goldSummary and row:match("^%+[%d,]+ Gems$") then
-                    row = goldSummary.gemsLine or row
-                end
-                local amount, currency = row:match("^%+([%d,]+) (Gold)$")
-                if not amount then amount, currency = row:match("^%+([%d,]+) (Gems)$") end
-                if amount then row = currency .. ": " .. amount end
                 if length + #row + 1 > 850 then
                     parts[#parts + 1] = "... danh sach da rut gon"
                     break
@@ -3195,13 +3203,20 @@
                 parts[#parts + 1], length = row, length + #row + 1
             end
         end
+        local blacklisted = player:GetAttribute("Blacklisted") == true
+        local exploiter = player:GetAttribute("Exploiter") == true
+        local safetyStatus = table.concat({
+            "Shadow Ban: " .. (blacklisted and "BANNED (Blacklisted)" or "Safe"),
+            "Safety Check: " .. (exploiter and "FLAGGED (Exploiter)" or (blacklisted and "Warning" or "Safe")),
+        }, "\n")
         return {
             {name = "User:", value = block(player.Name), inline = false},
             {name = "Player Stats:", value = block(playerStats), inline = true},
             {name = "Mission Stats:", value = block(missionStats), inline = true},
-            {name = "\226\128\139", value = "\226\128\139", inline = false},
+            {name = "\226\128\139", value = "\226\128\139", inline = true},
             {name = "Drops:", value = block(#parts > 0 and table.concat(parts, "\n") or "Khong co item tren UI."), inline = true},
             {name = "Boost Stats:", value = block(boostsText()), inline = true},
+            {name = "Safety Status:", value = block(safetyStatus), inline = false},
         }
     end
 
@@ -4266,15 +4281,33 @@
             end
             if segmentsLeft == 0 and setsLeft > 0 then
                 if TCFG.AutoReload then
+                    stopHeightGuard()
+                    root.Anchored = false
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    if not farm.refillHold or farm.refillHold.Parent ~= root then
+                        clearRefillHold()
+                        local hold = Instance.new("BodyPosition")
+                        hold.Name = "AutoPrestigeRefillHold"
+                        hold.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                        hold.P = 100000
+                        hold.D = 2000
+                        hold.Position = Vector3.new(root.Position.X, configEnv.TitanHeight, root.Position.Z)
+                        hold.Parent = root
+                        farm.refillHold = hold
+                    end
                     if bladeReloadCharacter == character and bladeReloadRequestedAt then
-                        if os.clock() - bladeReloadRequestedAt >= 5 then
-                            refillWarning("Blade reload not confirmed; waiting for segments, not pressing R again.")
+                        if os.clock() - bladeReloadRequestedAt >= 3 then
+                            refillWarning("Blade reload not confirmed after 3s; retrying R + Blades/Reload...")
+                            bladeReloadCharacter, bladeReloadRequestedAt = nil, nil
+                            local get = remote("GET")
+                            if get and get:IsA("RemoteFunction") then
+                                pcall(function() get:InvokeServer("Blades", "Reload") end)
+                            end
                         end
                         task.wait(0.1)
                         return
                     end
                     bladeReloadCharacter, bladeReloadRequestedAt = character, os.clock()
-                    release()
                     key(Enum.KeyCode.R)
                     task.wait(0.6)
                     farm.lastProgress = os.clock()
@@ -4286,21 +4319,34 @@
             refillPending = false
             refillCharacter = nil
             clearRefillHold()
-            local target, nape, nearest, anchor = nil, nil, math.huge, nil
+            local target, nape, nearest, anchor = nil, nil, 5000, nil
             for _, titan in ipairs(livingTitans()) do
                 local neck = napeOf(titan)
                 if neck and not neck:IsA("BasePart") then neck = nil end
                 local position = titanAnchor(titan, neck)
                 if position then
                     local distance = (root.Position - position).Magnitude
-                    if distance < nearest then
+                    if distance <= 5000 and distance < nearest then
                         target, nape, nearest, anchor = titan, neck, distance, position
                     end
                 end
             end
             if not target then
                 reportFarmWait("no living titan found in Titans folder or workspace")
+                stopHeightGuard()
                 root.Anchored = false
+                root.AssemblyLinearVelocity = Vector3.zero
+                if not farm.refillHold or farm.refillHold.Parent ~= root then
+                    clearRefillHold()
+                    local hold = Instance.new("BodyPosition")
+                    hold.Name = "AutoPrestigeRefillHold"
+                    hold.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+                    hold.P = 100000
+                    hold.D = 2000
+                    hold.Position = Vector3.new(root.Position.X, configEnv.TitanHeight, root.Position.Z)
+                    hold.Parent = root
+                    farm.refillHold = hold
+                end
                 task.wait(0.1)
                 if not valid() then release() end
                 return
@@ -4934,6 +4980,9 @@
         local function stripGui(obj)
             pcall(function()
                 if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+                    if obj.Image ~= "" and not obj:GetAttribute("OriginalImage") then
+                        obj:SetAttribute("OriginalImage", obj.Image)
+                    end
                     obj.Image = ""
                 elseif obj:IsA("UIGradient") or obj:IsA("UIStroke") then
                     obj.Enabled = false
@@ -4942,6 +4991,20 @@
                 elseif obj:IsA("Sound") then
                     obj.Volume = 0
                     obj:Stop()
+                end
+            end)
+        end
+
+        if inMission() then
+            pcall(function()
+                local climbable = workspace:FindFirstChild("Climbable")
+                if climbable then
+                    climbable:ClearAllChildren()
+                    climbable.ChildAdded:Connect(function(child)
+                        if TCFG.FPSBoost then
+                            task.defer(function() pcall(function() child:Destroy() end) end)
+                        end
+                    end)
                 end
             end)
         end
@@ -5064,6 +5127,8 @@
                 pcall(function() post:FireServer("Functions", "Teleport") end)
             end
             if get and get:IsA("RemoteFunction") then
+                pcall(function() get:InvokeServer("Functions", "Teleport", "Lobby") end)
+                task.wait(0.1)
                 pcall(function() get:InvokeServer("Functions", "Teleport", "Nil", code) end)
                 task.wait(0.1)
                 pcall(function() get:InvokeServer("Functions", "Teleport", "Lobby", code) end)
@@ -5079,9 +5144,9 @@
             local menuSince = os.clock()
             while inMission() == false and inLobby() == false do
                 task.wait(1)
-                if os.clock() - menuSince >= 120 then
+                if os.clock() - menuSince >= 60 then
                     menuSince = os.clock()
-                    print("[AUTO PRESTIGE] Menu stuck over 2 minutes; teleporting to Town Central (Lobby)...")
+                    print("[AUTO PRESTIGE] Menu/AFK Zone stuck over 1 minute; teleporting to Town Central (Lobby)...")
                     pcall(selectLobby)
                     requestLobbyTeleport()
                 end
