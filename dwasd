@@ -10,7 +10,7 @@
         Skills = {"Drill Thrust", "Torrential Steel", "Let it RIP", "Rage Mode"}, -- {"Drill Thrust", "Torrential Steel", "Let it RIP", "Rage Mode"}
         CloseGUI = true,
         Open2ndChest = true,
-        AutoExecute = false,
+        AutoExecute = true,
         FailSafe = true,
         FailSafeTimer = 3, -- Phút từ lúc bắt đầu farm: FailSafe=true sẽ tự về Lobby khi hết hạn.
 
@@ -4502,19 +4502,55 @@
         local remote = awaitPath(ReplicatedStorage, {"Assets", "Remotes", "POST"})
         assert(remote:IsA("RemoteEvent"), "POST is not a RemoteEvent.")
         print("[AUTO PRESTIGE] Switching Lobby to 2D and opening menu with Tab...")
-        remote:FireServer("Functions", "Switch", "2D")
-        task.wait(0.8)
         local input = game:GetService("VirtualInputManager")
-        input:SendKeyEvent(true, Enum.KeyCode.Tab, false, game)
-        task.wait(0.08)
-        input:SendKeyEvent(false, Enum.KeyCode.Tab, false, game)
+
+        local function clickTabButton()
+            local btn = findPath(interface, {"Gear_Up", "Lobby", "Key", "Interact"})
+            if btn and btn:IsA("GuiButton") and isVisible(btn) then
+                if type(firesignal) == "function" then
+                    pcall(function() firesignal(btn.MouseButton1Down) end)
+                    task.wait(0.05)
+                    pcall(function() firesignal(btn.MouseButton1Up) end)
+                    pcall(function() firesignal(btn.MouseButton1Click) end)
+                    pcall(function() firesignal(btn.Activated) end)
+                elseif type(getconnections) == "function" then
+                    for _, sig in ipairs({"MouseButton1Down", "MouseButton1Up", "MouseButton1Click", "Activated"}) do
+                        local ok, conns = pcall(function() return getconnections(btn[sig]) end)
+                        if ok and type(conns) == "table" then
+                            for _, c in pairs(conns) do
+                                if c.Enabled ~= false and type(c.Fire) == "function" then
+                                    pcall(function() c:Fire() end)
+                                end
+                            end
+                        end
+                    end
+                end
+                return true
+            end
+            return false
+        end
+
         local deadline = os.clock() + 15
+        local lastAttempt = 0
         repeat
             if menuVisible() then
                 print("[AUTO PRESTIGE] Lobby 2D menu opened; continuing setup.")
                 return
             end
-            task.wait(0.2)
+            if os.clock() - lastAttempt >= 1.5 then
+                lastAttempt = os.clock()
+                pcall(function() remote:FireServer("Functions", "Switch", "2D") end)
+                task.wait(0.25)
+                if not menuVisible() then
+                    clickTabButton()
+                    pcall(function()
+                        input:SendKeyEvent(true, Enum.KeyCode.Tab, false, game)
+                        task.wait(0.06)
+                        input:SendKeyEvent(false, Enum.KeyCode.Tab, false, game)
+                    end)
+                end
+            end
+            task.wait(0.15)
         until os.clock() >= deadline
         error("Lobby menu did not appear after POST Switch 2D + Tab.")
     end
