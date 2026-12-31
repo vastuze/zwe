@@ -20,13 +20,13 @@
 
         HoverMethod = "Tween", -- Hiện runner luôn dùng Tween, không có chế độ khác.
         HoverSpeed = 650, -- Tốc độ di chuyển studs/giây; tăng quá cao có thể làm game không theo kịp.
-        HeightAboveTitan = 220, -- Độ cao trên Nape/titan; có thể chỉnh 100, 150, 250...
+        HeightAboveTitan = 190, -- Độ cao trên Nape/titan; có thể chỉnh 100, 150, 250...
         Disable3dRendering = false, -- true tắt render 3D để giảm tải; không tắt logic farm.
         NoTitanLag = true, -- Tắt ParticleEmitter/Beam/Trail trong thư mục Titans trên client.
         FPSBoost = false, -- Xóa texture/decal/hiệu ứng, đưa part về SmoothPlastic để tăng FPS.
 
         MissionTimer = 5, -- Giữ để tương thích config (5-60); KHÔNG còn dùng để tự về Lobby.
-        MultiHit = 7, -- Tối đa 1-9 Nape được gửi trong một lượt đánh.
+        MultiHit = 9, -- Tối đa 1-9 Nape được gửi trong một lượt đánh.
         InfiniteSpears = false, -- Chỉ đặt thuộc tính Spears phía client; không bảo đảm server chấp nhận.
 
         -- AutoRetry gửi Retry khi Rewards hiện. AutoReload thay/nạp blade khi hết.
