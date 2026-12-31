@@ -10,7 +10,7 @@
         Skills = {"Drill Thrust", "Torrential Steel", "Let it RIP", "Rage Mode"}, -- {"Drill Thrust", "Torrential Steel", "Let it RIP", "Rage Mode"}
         CloseGUI = true,
         Open2ndChest = true,
-        AutoExecute = true,
+        AutoExecute = false,
         FailSafe = true,
         FailSafeTimer = 3, -- Phút từ lúc bắt đầu farm: FailSafe=true sẽ tự về Lobby khi hết hạn.
 
@@ -23,7 +23,7 @@
         HeightAboveTitan = 190, -- Độ cao trên Nape/titan; có thể chỉnh 100, 150, 250...
         Disable3dRendering = false, -- true tắt render 3D để giảm tải; không tắt logic farm.
         NoTitanLag = true, -- Tắt ParticleEmitter/Beam/Trail trong thư mục Titans trên client.
-        FPSBoost = false, -- Xóa texture/decal/hiệu ứng, đưa part về SmoothPlastic để tăng FPS.
+        FPSBoost = true, -- Xóa texture/decal/hiệu ứng, đưa part về SmoothPlastic để tăng FPS.
 
         MissionTimer = 5, -- Giữ để tương thích config (5-60); KHÔNG còn dùng để tự về Lobby.
         MultiHit = 9, -- Tối đa 1-9 Nape được gửi trong một lượt đánh.
@@ -34,7 +34,7 @@
         AutoRetry = true,
         AutoReload = true,
         LobbyReturn = true,
-        LobbyReturnAmount = 15, -- Số trận kết thúc trước khi về Lobby nếu LobbyReturn=true.
+        LobbyReturnAmount = 20, -- Số trận kết thúc trước khi về Lobby nếu LobbyReturn=true.
         MenuReturn = false,
         MenuReturnAmount = 35, -- Số trận kết thúc trước khi về Menu nếu MenuReturn=true; runner chặn trong 1-1000.
 
@@ -1282,6 +1282,7 @@
         end)
 
         local opened, skipped, refused, errors = 0, 0, 0, 0
+        local refusedStreak = 0
         for _, id in ipairs(chain) do
             local key = tostring(id)
             if unlocked[key] then
@@ -1298,13 +1299,22 @@
                     local parts = {}
                     for index = 2, packed.n do parts[#parts + 1] = tostring(packed[index]) end
                     print("[SKILL] Unlock " .. label .. " -> " .. (#parts > 0 and table.concat(parts, ", ") or "no return"))
-                    if packed[2] == false then refused = refused + 1 else opened = opened + 1 end
+                    if packed[2] == false then
+                        refused = refused + 1
+                        refusedStreak = refusedStreak + 1
+                        if refusedStreak >= 3 then
+                            print("[SKILL] Tu choi 3 lan lien tiep (het diem/chua du dieu kien); dung chain luot nay.")
+                            break
+                        end
+                    else
+                        refusedStreak = 0
+                        opened = opened + 1
+                    end
                 end
                 if errors >= 3 then
                     warn("[SKILL] Remote Unlock loi 3 lan lien tiep; dung chain luot nay.")
                     break
                 end
-                task.wait(0.25)
             end
         end
         print(string.format("[SKILL] Ket qua: mo %d | da co %d | bi tu choi %d | loi %d (tong %d node). Se thu lai sau 10 van.",
@@ -2620,16 +2630,16 @@
             print("[AUTO PRESTIGE] " .. (target and "Enable: " or "Disable: ") .. name)
             remote:InvokeServer("S_Missions", "Modify", name)
             local deadline = os.clock() + 8
-            repeat
-                task.wait(0.2)
-                if enabled(name) == target then task.wait(0.5); return end
-            until os.clock() >= deadline
+            while os.clock() < deadline do
+                if enabled(name) == target then return end
+                task.wait(0.05)
+            end
             -- Modify toggles state; never blindly retry a delayed request.
             error("Modifier not confirmed: " .. name .. " | " .. tostring(mission:GetAttribute("Modifiers")))
         end
         for _, name in ipairs(excluded) do setModifier(name, false) end
         for _, name in ipairs(wanted) do setModifier(name, true) end
-        task.wait(1)
+        task.wait(0.2)
         for _, name in ipairs(excluded) do assert(not enabled(name), "Excluded modifier enabled: " .. name) end
         for _, name in ipairs(wanted) do assert(enabled(name), "Missing modifier: " .. name) end
         print("[AUTO PRESTIGE] Step 2: confirmed " .. #wanted .. " configured modifiers; requesting Start.")
@@ -4887,7 +4897,7 @@
                 stableSince = nil
             end
             previousUI = ui
-            if stableSince and os.clock() - stableSince >= 2 and os.clock() - started >= 5 then
+            if stableSince and os.clock() - stableSince >= 2 and os.clock() - started >= 2 then
                 print("[AUTO PRESTIGE] Lobby UI loaded; starting menu setup.")
                 return
             end
@@ -5156,7 +5166,7 @@
                         TeleportService:Teleport(game.PlaceId, Players.LocalPlayer)
                     end)
                     task.wait(5)
-                elseif os.clock() - lastRetry >= 5 then
+                elseif os.clock() - lastRetry >= 2 then
                     lastRetry = os.clock()
                     print("[AUTO PRESTIGE] Still in menu; retrying Lobby teleport...")
                     pcall(function()
