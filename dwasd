@@ -583,6 +583,8 @@
         return os.clock() - timer.goldBoostZeroSince >= 1
     end
 
+    local readGamePrestige
+
     local function startLobbyTimer()
         local env = type(getgenv) == "function" and getgenv() or _G
         local previous = env.AutoPrestigeLobbyTimer
@@ -886,7 +888,7 @@
     --   2. Core.Update -> Progression.Prestige
     --   3. getgc (quét RAM) chỉ dùng khi 2 nguồn trên không đọc được, vì nó có thể gặp
     --      bảng của slot/người khác và trả 0 -> chính là nguyên nhân webhook ghi Prestige 0.
-    local function readGamePrestige(targetPlayer)
+    readGamePrestige = function(targetPlayer)
         local p = targetPlayer or Players.LocalPlayer
 
         -- Ưu tiên 1: Click Equipment > Prestige tab và đọc title (đáng tin nhất)
