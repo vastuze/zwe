@@ -2576,19 +2576,29 @@
                 end
                 print(string.format("[AUTO PRESTIGE] Claim All Main Quest sau Prestige: %d quest.", claimed))
             end)
-            configurePostPrestigeMission()
+            setPostPrestigeState("done")
             sendLobbyResult("PRESTIGE SUCCESS", {
                 {name = "New Prestige Rank", value = tostring(newRank), inline = true},
                 {name = "New Level", value = tostring(finalData.Progression.Level), inline = true},
                 {name = "Skill Points", value = tostring(skillPoints), inline = true},
             })
-            print("[AUTO PRESTIGE] Prestige xong -> tạo mission Missions / ngẫu nhiên / Easy ngay trong Lobby.")
+            print("[AUTO PRESTIGE] Prestige xong -> Rejoin server (khong tao map ngau nhien).")
+            local TeleportService = game:GetService("TeleportService")
+            pcall(function()
+                TeleportService:Teleport(game.PlaceId, Players.LocalPlayer)
+            end)
+            task.wait(5)
             return true
         else
             warn("[AUTO PRESTIGE] Prestige phản hồi: " .. tostring(ok) .. " | " .. tostring(finalData))
             if ok and finalData == true then
-                configurePostPrestigeMission()
-                print("[AUTO PRESTIGE] Warning true -> chuyển sang mission Missions / random map / Easy.")
+                setPostPrestigeState("done")
+                print("[AUTO PRESTIGE] Prestige true -> Rejoin server (khong tao map ngau nhien).")
+                local TeleportService = game:GetService("TeleportService")
+                pcall(function()
+                    TeleportService:Teleport(game.PlaceId, Players.LocalPlayer)
+                end)
+                task.wait(5)
                 return true
             end
         end
@@ -5311,7 +5321,7 @@
         startRewardsWebhook()
         local initialGrade, initialPotential = captureLobbyGrade(player)
         local previousRank = configEnv.AutoPrestigeRank and configEnv.AutoPrestigeRank.rank
-        tryPrestige(player)
+        if tryPrestige(player) then return end
         local function checkMarketCanes()
             local ok, amount = pcall(readMarketCanes, player)
             print("[POTION] Market Canes: " .. tostring(ok and amount or "unavailable"))
