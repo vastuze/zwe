@@ -23,7 +23,7 @@
         HeightAboveTitan = 190, -- Độ cao trên Nape/titan; có thể chỉnh 100, 150, 250...
         Disable3dRendering = false, -- true tắt render 3D để giảm tải; không tắt logic farm.
         NoTitanLag = true, -- Tắt ParticleEmitter/Beam/Trail trong thư mục Titans trên client.
-        FPSBoost = true, -- Xóa texture/decal/hiệu ứng, đưa part về SmoothPlastic để tăng FPS.
+        FPSBoost = false, -- Xóa texture/decal/hiệu ứng, đưa part về SmoothPlastic để tăng FPS.
 
         MissionTimer = 5, -- Giữ để tương thích config (5-60); KHÔNG còn dùng để tự về Lobby.
         MultiHit = 9, -- Tối đa 1-9 Nape được gửi trong một lượt đánh.
@@ -2398,27 +2398,75 @@
         print("[AUTO PRESTIGE] Chọn Boost: " .. tostring(goldBoostTag) .. " (ID " .. tostring(goldBoostId) .. ")")
 
         -- 2. Dịch 3 ID đã roll ra thành tên thẻ (Tag)
-        local rolledIDs = {}
-        local root = workspace:FindFirstChild("Objects") 
-            and workspace.Objects:FindFirstChild("Blackout") 
-            and workspace.Objects.Blackout:FindFirstChild("Memories")
-        if root then
-            for _, card in ipairs(root:GetChildren()) do
-                local info = card:FindFirstChild("Holder") 
-                    and card.Holder:FindFirstChild("Front")
-                    and card.Holder.Front:FindFirstChild("Main")
-                    and card.Holder.Front.Main:FindFirstChild("Inner")
-                    and card.Holder.Front.Main.Inner:FindFirstChild("Info")
-                if info and info:GetAttribute("Category") == "Talents" then
-                    table.insert(rolledIDs, card.Name)
+        local function scanBlackoutTalents()
+            local ids = {}
+            local root = workspace:FindFirstChild("Objects")
+                and workspace.Objects:FindFirstChild("Blackout")
+                and workspace.Objects.Blackout:FindFirstChild("Memories")
+            if root then
+                for _, card in ipairs(root:GetChildren()) do
+                    local info = card:FindFirstChild("Holder")
+                        and card.Holder:FindFirstChild("Front")
+                        and card.Holder.Front:FindFirstChild("Main")
+                        and card.Holder.Front.Main:FindFirstChild("Inner")
+                        and card.Holder.Front.Main.Inner:FindFirstChild("Info")
+                    if info and info:GetAttribute("Category") == "Talents" then
+                        table.insert(ids, card.Name)
+                    end
                 end
             end
+            return ids
         end
-        -- Bản cũ chỉ lấy thẻ trong workspace.Objects.Blackout.Memories (thường rỗng vì script
-        -- không mở panel Prestige) nên gửi Talent sai -> server trả nil -> Prestige không chạy.
-        -- Thứ tự đúng: Next_Talents có sẵn -> thẻ đang hiện trên UI -> roll mới -> 18, 3, 2.
-        local talentList
+
+        local rolledIDs = scanBlackoutTalents()
         local liveData = readLiveData(player)
+        if not (liveData and type(liveData.Next_Talents) == "table" and #liveData.Next_Talents > 0) and #rolledIDs == 0 then
+            -- Mở Equipment -> Prestige tab để game render 3 thẻ Talent thật vào Blackout.Memories
+            pcall(function()
+                local eqBtn = findPath(interface, {"Topbar", "Main", "Categories", "Equipment", "Interact"})
+                local eqPanel = interface:FindFirstChild("Equipment")
+                if eqBtn and eqBtn:IsA("GuiButton") and (not eqPanel or not eqPanel.Visible) then
+                    if type(firesignal) == "function" then firesignal(eqBtn.MouseButton1Click) end
+                    task.wait(0.6)
+                end
+                eqPanel = interface:FindFirstChild("Equipment")
+                local pTab = eqPanel and findPath(eqPanel, {"Categories", "Prestige", "Main", "Interact"})
+                if pTab and pTab:IsA("GuiButton") then
+                    if type(firesignal) == "function" then firesignal(pTab.MouseButton1Click) end
+                    task.wait(0.4)
+                end
+                if #scanBlackoutTalents() == 0 and eqPanel then
+                    local pFrame = eqPanel:FindFirstChild("Prestige")
+                    if pFrame then
+                        for _, obj in ipairs(pFrame:GetDescendants()) do
+                            if obj:IsA("GuiButton") and isVisible(obj) then
+                                local txt = obj:IsA("TextButton") and obj.Text or ""
+                                local lbl = obj:FindFirstChild("Title") or obj:FindFirstChildOfClass("TextLabel")
+                                if txt == "" and lbl then txt = lbl.Text end
+                                if obj.Name:lower():find("prestige", 1, true) or txt:lower():find("prestige", 1, true) then
+                                    if type(firesignal) == "function" then
+                                        pcall(function() firesignal(obj.MouseButton1Click) end)
+                                        pcall(function() firesignal(obj.Activated) end)
+                                    end
+                                    break
+                                end
+                            end
+                        end
+                    end
+                end
+                local waitDeadline = os.clock() + 2.5
+                while os.clock() < waitDeadline do
+                    rolledIDs = scanBlackoutTalents()
+                    if #rolledIDs > 0 then break end
+                    task.wait(0.15)
+                end
+                if eqBtn and eqBtn:IsA("GuiButton") and eqPanel and eqPanel.Visible then
+                    if type(firesignal) == "function" then firesignal(eqBtn.MouseButton1Click) end
+                end
+            end)
+        end
+
+        local talentList
         if liveData and type(liveData.Next_Talents) == "table" and #liveData.Next_Talents > 0 then
             talentList = liveData.Next_Talents
         elseif #rolledIDs > 0 then
@@ -2481,17 +2529,17 @@
             end)
         end
 
-        -- Dự phòng 3 + 4: Boosts cũng là dạng ID ("1")
+        -- Dự phòng 3 + 4: Boosts cũng là dạng ID (vd "3" cho Gold Boost)
         if ok and finalData == nil then
-            selection.Boosts = "1"
+            selection.Boosts = tostring(goldBoostId or "3")
             selection.Talents = picked.Tag
-            print("[AUTO PRESTIGE] Thử 3: Boosts = '1' | Talents = '" .. selection.Talents .. "'")
+            print("[AUTO PRESTIGE] Thử 3: Boosts = '" .. selection.Boosts .. "' | Talents = '" .. selection.Talents .. "'")
             ok, finalData, skillPoints, rankId = pcall(function()
                 return Event:InvokeServer("S_Equipment", "Prestige", selection)
             end)
             if ok and finalData == nil then
                 selection.Talents = picked.ID
-                print("[AUTO PRESTIGE] Thử 4: Boosts = '1' | Talents = ID '" .. selection.Talents .. "'")
+                print("[AUTO PRESTIGE] Thử 4: Boosts = '" .. selection.Boosts .. "' | Talents = ID '" .. selection.Talents .. "'")
                 ok, finalData, skillPoints, rankId = pcall(function()
                     return Event:InvokeServer("S_Equipment", "Prestige", selection)
                 end)
@@ -2631,10 +2679,22 @@
             remote:InvokeServer("S_Missions", "Modify", name)
             local deadline = os.clock() + 8
             while os.clock() < deadline do
-                if enabled(name) == target then return end
+                if enabled(name) == target then
+                    task.wait(0.15)
+                    return
+                end
                 task.wait(0.05)
             end
-            -- Modify toggles state; never blindly retry a delayed request.
+            -- Retry once in case server dropped rapid Modify call
+            remote:InvokeServer("S_Missions", "Modify", name)
+            local retryDeadline = os.clock() + 5
+            while os.clock() < retryDeadline do
+                if enabled(name) == target then
+                    task.wait(0.15)
+                    return
+                end
+                task.wait(0.05)
+            end
             error("Modifier not confirmed: " .. name .. " | " .. tostring(mission:GetAttribute("Modifiers")))
         end
         for _, name in ipairs(excluded) do setModifier(name, false) end
