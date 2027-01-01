@@ -268,8 +268,82 @@
     local function prestigeFile(player)
         return "auto_prestige_rank_" .. tostring(game.GameId) .. "_" .. tostring(player.UserId) .. ".json"
     end
+    local __actorSnapCache, __actorSnapAt = nil, 0
+    local function readActorSnapshot(targetPlayer, forceFresh)
+        local p = targetPlayer or Players.LocalPlayer
+        if not p then return nil end
+        if not forceFresh and __actorSnapCache and (os.clock() - __actorSnapAt) < 2 then
+            return __actorSnapCache
+        end
+        if type(run_on_actor) ~= "function" then return nil end
+        local ps = p:FindFirstChild("PlayerScripts")
+        local actor = ps and ps:FindFirstChild("Actor")
+        if not actor and type(getactors) == "function" then
+            for _, a in ipairs(getactors()) do
+                if a and a.Name == "Actor" then actor = a break end
+            end
+        end
+        if not actor then return nil end
+
+        pcall(function() p:SetAttribute("__AutoPrestigeActorSnap", nil) end)
+        local okRun = pcall(run_on_actor, actor, [[
+            local Players = game:GetService("Players")
+            local HttpService = game:GetService("HttpService")
+            local lp = Players.LocalPlayer
+            if not lp then return end
+            for _, t in ipairs(getgc(true)) do
+                if type(t) == "table" and type(rawget(t, "Upgrades")) == "table" and rawget(t, "Weapon") ~= nil then
+                    local upg = t.Upgrades[t.Weapon]
+                    if type(upg) == "table" then
+                        local sum, cnt = 0, 0
+                        for _, v in pairs(upg) do
+                            if type(v) == "number" then sum = sum + v; cnt = cnt + 1 end
+                        end
+                        if cnt > 0 then
+                            local prog = type(rawget(t, "Progression")) == "table" and t.Progression or {}
+                            local cur = type(rawget(t, "Currency")) == "table" and t.Currency or {}
+                            local snap = {
+                                pot = math.floor(sum / cnt),
+                                prestige = tonumber(prog.Prestige),
+                                level = tonumber(prog.Level),
+                                weapon = tostring(t.Weapon),
+                                canes = tonumber(cur.Canes),
+                                gems = tonumber(cur.Gems),
+                                gold = tonumber(cur.Gold),
+                            }
+                            pcall(task.synchronize)
+                            lp:SetAttribute("__AutoPrestigeActorSnap", HttpService:JSONEncode(snap))
+                            return
+                        end
+                    end
+                end
+            end
+        ]])
+        if not okRun then return nil end
+
+        local deadline = os.clock() + 0.6
+        local raw
+        repeat
+            raw = p:GetAttribute("__AutoPrestigeActorSnap")
+            if type(raw) == "string" and raw ~= "" then break end
+            task.wait(0.03)
+        until os.clock() >= deadline
+        if type(raw) ~= "string" or raw == "" then return nil end
+        local okDec, decoded = pcall(function() return game:GetService("HttpService"):JSONDecode(raw) end)
+        if okDec and type(decoded) == "table" then
+            __actorSnapCache = decoded
+            __actorSnapAt = os.clock()
+            return decoded
+        end
+        return nil
+    end
+
     local function readPlayerLevel(targetPlayer)
         local p = targetPlayer or Players.LocalPlayer
+        local snap = readActorSnapshot(p)
+        if snap and type(snap.level) == "number" and snap.level > 0 then
+            return snap.level
+        end
         -- 1. Thử từ Core.Update ({Cache = {Player = p}} hoặc không có self)
         local ok, level = pcall(function()
             local liveData = readLiveData(p)
@@ -798,6 +872,11 @@
         local values
         pcall(function() values = require(ReplicatedStorage.Modules.Storage.Values) end)
 
+        local snap = readActorSnapshot(p)
+        if snap and type(snap.pot) == "number" and values and values.Pot_Tags and values.Pot_Tags[snap.pot] then
+            return values.Pot_Tags[snap.pot], "Actor Snapshot (Pot " .. tostring(snap.pot) .. ")"
+        end
+
         local potential
         pcall(function()
             local mod = (ReplicatedStorage.Modules:FindFirstChild("Utilities") and ReplicatedStorage.Modules.Utilities:FindFirstChild("Shared"))
@@ -891,38 +970,9 @@
     readGamePrestige = function(targetPlayer)
         local p = targetPlayer or Players.LocalPlayer
 
-        -- Ưu tiên 1: Click Equipment > Prestige tab và đọc title (đáng tin nhất)
-        local gui = p and p:FindFirstChild("PlayerGui")
-        local interface = gui and gui:FindFirstChild("Interface")
-        if interface then
-            local function clickOnce(target)
-                if target and target:IsA("GuiButton") then
-                    if type(firesignal) == "function" then
-                        firesignal(target.MouseButton1Click)
-                    else
-                        local pos = target.AbsolutePosition + target.AbsoluteSize / 2
-                        local vim = game:GetService("VirtualInputManager")
-                        vim:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
-                        task.wait(0.05)
-                        vim:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
-                    end
-                end
-            end
-            local eqBtn = findPath(interface, {"Topbar", "Main", "Categories", "Equipment", "Interact"})
-            local equipment = interface:FindFirstChild("Equipment")
-            local wasOpen = equipment and equipment.Visible
-            if eqBtn and not wasOpen then clickOnce(eqBtn); task.wait(0.7) end
-            equipment = interface:FindFirstChild("Equipment")
-            if equipment then
-                -- Click sang tab Prestige
-                local prestigeTab = findPath(equipment, {"Categories", "Prestige", "Main", "Interact"})
-                if prestigeTab then clickOnce(prestigeTab); task.wait(0.5) end
-                local title = findPath(equipment, {"Prestige", "Progress", "Title"})
-                local rank = title and title.Text ~= "" and prestigeRankFromTag(title.Text)
-                -- Đóng lại nếu ta đã mở
-                if eqBtn and not wasOpen then task.wait(0.1); clickOnce(eqBtn) end
-                if type(rank) == "number" then return rank, nil, "UI Prestige Tab" end
-            end
+        local snap = readActorSnapshot(p)
+        if snap and type(snap.prestige) == "number" then
+            return snap.prestige, nil, "Actor Snapshot"
         end
 
         -- Fallback: Core.Update
@@ -1301,7 +1351,7 @@
                     local parts = {}
                     for index = 2, packed.n do parts[#parts + 1] = tostring(packed[index]) end
                     print("[SKILL] Unlock " .. label .. " -> " .. (#parts > 0 and table.concat(parts, ", ") or "no return"))
-                    if packed[2] == false then
+                    if packed[2] == false or packed[2] == nil then
                         refused = refused + 1
                         refusedStreak = refusedStreak + 1
                         if refusedStreak >= 3 then
@@ -1360,6 +1410,14 @@
     end
 
     local function getCurrencyBalance(player, currency)
+        local snap = readActorSnapshot(player)
+        if snap then
+            local key = tostring(currency or ""):lower()
+            if key == "gold" and type(snap.gold) == "number" then return snap.gold end
+            if key == "gems" and type(snap.gems) == "number" then return snap.gems end
+            if key == "canes" and type(snap.canes) == "number" then return snap.canes end
+        end
+
         local interface = player:FindFirstChild("PlayerGui")
             and player.PlayerGui:FindFirstChild("Interface")
         local slot, data = getLiveSlot(player)
@@ -1879,6 +1937,39 @@
             end
         end
         if clicked > 0 then print("[TCFG] Claim buttons pressed: " .. clicked) end
+
+        if TCFG.ClaimQuests and (not env.AutoPrestigeMainQuestClaimAt or now - env.AutoPrestigeMainQuestClaimAt >= 60) then
+            env.AutoPrestigeMainQuestClaimAt = now
+            task.spawn(function()
+                local assets = ReplicatedStorage:FindFirstChild("Assets")
+                local remotes = assets and assets:FindFirstChild("Remotes")
+                local Event = remotes and remotes:FindFirstChild("GET")
+                local questMod = ReplicatedStorage:FindFirstChild("Modules")
+                    and ReplicatedStorage.Modules:FindFirstChild("Storage")
+                    and ReplicatedStorage.Modules.Storage:FindFirstChild("Quest")
+                if not (Event and questMod) then return end
+                local okMod, QuestStorage = pcall(require, questMod)
+                if not okMod or type(QuestStorage) ~= "table" then return end
+                local claimed = 0
+                for _, group in pairs(QuestStorage) do
+                    if type(group) == "table" and type(group.Quests) == "table" then
+                        for _, q in ipairs(group.Quests) do
+                            if type(q.Tag) == "string" and q.Tag ~= "" then
+                                local qOk, qRes = pcall(function()
+                                    return Event:InvokeServer("Functions", "Quest", q.Tag, "Main")
+                                end)
+                                if qOk and qRes ~= false and qRes ~= nil then
+                                    claimed = claimed + 1
+                                end
+                            end
+                        end
+                    end
+                end
+                if claimed > 0 then
+                    print(string.format("[AUTO PRESTIGE] Claim Main Quest (Lobby): %d quest.", claimed))
+                end
+            end)
+        end
     end
 
     local function useConfiguredSkills(player)
@@ -2685,33 +2776,59 @@
         end
         assert(waitForValue(function() return type(mission:GetAttribute("Modifiers")) == "string" end),
             "Modifiers did not load.")
-        local function setModifier(name, target)
-            if enabled(name) == target then return end
-            print("[AUTO PRESTIGE] " .. (target and "Enable: " or "Disable: ") .. name)
-            remote:InvokeServer("S_Missions", "Modify", name)
-            local deadline = os.clock() + 8
-            while os.clock() < deadline do
-                if enabled(name) == target then
-                    task.wait(0.15)
-                    return
+        local function applyModifiersBatch(list, target)
+            local pending = 0
+            for _, name in ipairs(list) do
+                if enabled(name) ~= target then
+                    pending = pending + 1
+                    print("[AUTO PRESTIGE] " .. (target and "Enable: " or "Disable: ") .. name)
+                    task.spawn(function()
+                        pcall(function() remote:InvokeServer("S_Missions", "Modify", name) end)
+                        pending = pending - 1
+                    end)
                 end
-                task.wait(0.05)
             end
-            -- Retry once in case server dropped rapid Modify call
-            remote:InvokeServer("S_Missions", "Modify", name)
-            local retryDeadline = os.clock() + 5
-            while os.clock() < retryDeadline do
-                if enabled(name) == target then
-                    task.wait(0.15)
-                    return
+            if pending > 0 then
+                local waitEnd = os.clock() + 5
+                while pending > 0 and os.clock() < waitEnd do
+                    task.wait(0.05)
                 end
-                task.wait(0.05)
             end
-            error("Modifier not confirmed: " .. name .. " | " .. tostring(mission:GetAttribute("Modifiers")))
         end
-        for _, name in ipairs(excluded) do setModifier(name, false) end
-        for _, name in ipairs(wanted) do setModifier(name, true) end
-        task.wait(0.2)
+
+        applyModifiersBatch(excluded, false)
+        applyModifiersBatch(wanted, true)
+
+        -- Chờ replicate và tự gửi bù tối đa 3 lượt cho bất kỳ modifier nào bị server rơi gói
+        for round = 1, 3 do
+            local confirmDeadline = os.clock() + 2.5
+            while os.clock() < confirmDeadline do
+                local allOk = true
+                for _, name in ipairs(excluded) do if enabled(name) then allOk = false; break end end
+                if allOk then
+                    for _, name in ipairs(wanted) do if not enabled(name) then allOk = false; break end end
+                end
+                if allOk then break end
+                task.wait(0.05)
+            end
+
+            local retryExcluded, retryWanted = {}, {}
+            for _, name in ipairs(excluded) do if enabled(name) then retryExcluded[#retryExcluded + 1] = name end end
+            for _, name in ipairs(wanted) do if not enabled(name) then retryWanted[#retryWanted + 1] = name end end
+            if #retryExcluded == 0 and #retryWanted == 0 then break end
+
+            for _, name in ipairs(retryExcluded) do
+                print("[AUTO PRESTIGE] Retry Disable: " .. name)
+                pcall(function() remote:InvokeServer("S_Missions", "Modify", name) end)
+                task.wait(0.05)
+            end
+            for _, name in ipairs(retryWanted) do
+                print("[AUTO PRESTIGE] Retry Enable: " .. name)
+                pcall(function() remote:InvokeServer("S_Missions", "Modify", name) end)
+                task.wait(0.05)
+            end
+        end
+
         for _, name in ipairs(excluded) do assert(not enabled(name), "Excluded modifier enabled: " .. name) end
         for _, name in ipairs(wanted) do assert(enabled(name), "Missing modifier: " .. name) end
         print("[AUTO PRESTIGE] Step 2: confirmed " .. #wanted .. " configured modifiers; requesting Start.")
@@ -2831,6 +2948,25 @@
     end
 
     local function captureLobbyGold(interface)
+        local snap = readActorSnapshot(player, true)
+        if snap then
+            if validBalance(snap.canes) and snap.canes ~= goldLedger.eventBalances["Canes"] then
+                goldLedger.eventBalances["Canes"] = snap.canes
+                saveGold()
+            end
+            if validBalance(snap.gems) and snap.gems ~= goldLedger.gems then
+                goldLedger.gems = snap.gems
+                saveGold()
+                print("[WEBHOOK] Da luu Gems tu Actor: " .. formatNumber(snap.gems))
+            end
+            if validBalance(snap.gold) and snap.gold ~= goldLedger.balance then
+                goldLedger.balance = snap.gold
+                saveGold()
+                print("[WEBHOOK] Da luu Gold tu Actor: " .. formatNumber(snap.gold))
+            end
+            if validBalance(snap.gems) or validBalance(snap.gold) then return end
+        end
+
         for _, name in ipairs({"Canes"}) do
             local balanceOK, balance = pcall(getCurrencyBalance, player, name)
             if not balanceOK then balance = nil end
@@ -2978,20 +3114,32 @@
             local iconImage = icon and ((icon.Image ~= "" and icon.Image) or icon:GetAttribute("OriginalImage")) or ""
             local cached = hoverNames[item]
             if frame and (not cached or cached.icon ~= iconImage) then
-                -- Shared tooltip: hover/read each tile in a single fast pass.
-                fireHover(frame, "MouseLeave")
+                -- Thử hover tối đa 2 lần, poll nhanh tooltip để không bị "Chua ro ten" khi UI render chậm
                 local name
                 local ok = pcall(function()
-                    local before = textSnapshot(root)
-                    if not fireHover(frame, "MouseEnter") then return end
-                    task.wait(0.15)
-                    if not visible(main) then return end
-                    name = chooseTooltip(before, textSnapshot(root))
-                        or legacyHoverName(root:FindFirstChild("Interface"))
-                    if name and parseNumber(name) then name = nil end
-                    if name and isButtonLabel(name) then name = nil end
+                    for attempt = 1, 2 do
+                        fireHover(frame, "MouseLeave")
+                        task.wait(0.05)
+                        if not visible(main) then return end
+                        local before = textSnapshot(root)
+                        if not fireHover(frame, "MouseEnter") then return end
+                        local deadline = os.clock() + (attempt == 1 and 0.35 or 0.45)
+                        repeat
+                            task.wait(0.05)
+                            if not visible(main) then break end
+                            local candidate = chooseTooltip(before, textSnapshot(root))
+                                or legacyHoverName(root:FindFirstChild("Interface"))
+                            if candidate and parseNumber(candidate) then candidate = nil end
+                            if candidate and isButtonLabel(candidate) then candidate = nil end
+                            if candidate then
+                                name = candidate
+                                break
+                            end
+                        until os.clock() >= deadline
+                        fireHover(frame, "MouseLeave")
+                        if name then break end
+                    end
                 end)
-                fireHover(frame, "MouseLeave")
                 if ok and name then
                     hoverNames[item] = {icon = iconImage, name = name}
                     print("[WEBHOOK] Hover " .. item.Name .. " -> " .. name)
@@ -4663,74 +4811,17 @@
     end
 
     captureLobbyGrade = function(player)
-        local interface = awaitPath(player, {"PlayerGui", "Interface"})
-        local button = awaitPath(interface, {"Topbar", "Main", "Categories", "Equipment", "Interact"})
-        local equipment = awaitPath(interface, {"Equipment"})
         local values = require(ReplicatedStorage.Modules.Storage.Values)
-
-        local function clickOnce(target)
-            assert(target:IsA("GuiButton"), "Equipment control is not a GuiButton.")
-            if type(firesignal) == "function" then
-                firesignal(target.MouseButton1Click)
-            else
-                local pos = target.AbsolutePosition + target.AbsoluteSize / 2
-                local input = game:GetService("VirtualInputManager")
-                input:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
-                task.wait(0.05)
-                input:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
-            end
-        end
-        local function readTitle()
-            local title = findPath(equipment, {"Categories", "Upgrades", "Main", "Title"})
-            if not title or title.Text == "" then return nil end
-            local text = title.Text:gsub("<[^>]*>", ""):upper()
-            local tag = gradeTagFromText(text)
-            for index, known in pairs(values.Pot_Tags or {}) do
-                if tag == known and type(index) == "number" then return tag, index end
-            end
-        end
-
-        local ok, tag, potential = pcall(function()
-            if not isVisible(equipment) then
-                print("[AUTO PRESTIGE] Opening Equipment.Interact to read Grade...")
-                clickOnce(button)
-                task.wait(0.8)
-            end
-            if not waitForValue(function() return isVisible(equipment) end) then return nil end
-            local found, index = readTitle()
-            if not found then
-                local upgrades = findPath(equipment, {"Categories", "Upgrades", "Main", "Interact"})
-                if upgrades then
-                    clickOnce(upgrades)
-                    task.wait(0.5)
-                end
-                local deadline = os.clock() + 5
-                repeat
-                    found, index = readTitle()
-                    if found then break end
-                    task.wait(0.1)
-                until os.clock() >= deadline
-            end
-            return found, index
-        end)
-
-        if isVisible(equipment) then
-            task.wait(0.2)
-            local closed = pcall(clickOnce, button)
-            if closed then task.wait(0.2) end
-            if isVisible(equipment) then closePanel(player, "Equipment") end
-        end
-        if not ok then
-            warn("[AUTO PRESTIGE] Equipment Grade check failed: " .. tostring(tag))
+        local snap = readActorSnapshot(player, true)
+        if not (snap and type(snap.pot) == "number" and values and values.Pot_Tags and values.Pot_Tags[snap.pot]) then
+            warn("[AUTO PRESTIGE] Actor Grade snapshot unavailable.")
             return nil
         end
-        if not tag then
-            warn("[AUTO PRESTIGE] Equipment opened but Grade Title is unreadable; not saving a default Grade.")
-            return nil
-        end
+        local tag = values.Pot_Tags[snap.pot]
+        local potential = snap.pot
         local watcher = configEnv.AutoPrestigeRewardsWatcher
         if watcher and watcher.setGrade then watcher.setGrade(tag) end
-        print(string.format("[AUTO PRESTIGE] Equipment Title Grade: [%s] (Pot %d)", tag, potential))
+        print(string.format("[AUTO PRESTIGE] Actor Grade: [%s] (Pot %d)", tag, potential))
         if potential >= 15 then
             print("[AUTO PRESTIGE] MAX Grade (S-): no Lobby return for Grade upgrades.")
         else
@@ -4919,56 +5010,11 @@
     -- The potion step is optional: never block the mission on a failed purchase, and
     -- always close the Market panel it opened so Equipment/Create stays clickable.
     local function readMarketCanes(player)
-        local interface = findPath(player, {"PlayerGui", "Interface"})
-        local market = findPath(interface, {"Market"})
-        local open = findPath(interface, {"Topbar", "Main", "Categories", "Market", "Interact"})
-        local swap = findPath(market, {"Main", "Currency_Swap"})
-        local held = findPath(market, {"Main", "Held"})
-        if not (market and swap and held) then return nil end
-        local iconId = tostring(require(ReplicatedStorage.Modules.Storage.Items).Canes.Image):match("(%d+)$")
-        if not iconId then return nil end
-        local function press(button)
-            if not button then return false end
-            if not button:IsA("GuiButton") then
-                button = button:FindFirstChildWhichIsA("GuiButton", true)
-            end
-            if not button or not isVisible(button) then return false end
-            if type(firesignal) == "function" then
-                firesignal(button.MouseButton1Click)
-            else
-                click(button, "MouseButton1Click")
-            end
-            return true
+        local snap = readActorSnapshot(player)
+        if snap and type(snap.canes) == "number" then
+            return snap.canes
         end
-        if not isVisible(market) then
-            if not press(open) then return nil end
-            task.wait(0.8)
-        end
-        for i = 1, 5 do
-            local icon = held:FindFirstChild("Currency")
-            if icon and (icon:IsA("ImageLabel") or icon:IsA("ImageButton"))
-                and icon.Image:match("(%d+)$") == iconId then
-                local amount
-                for _, label in ipairs(held:GetDescendants()) do
-                    if label:IsA("TextLabel") and isVisible(label) then
-                        local text = label.Text:gsub("<[^>]*>", ""):gsub("[,%s]", "")
-                        local number = text:match("^%d+$") and tonumber(text)
-                        if number and amount and number ~= amount then return nil end
-                        if number then amount = number end
-                    end
-                end
-                if amount ~= nil then return amount end
-                local topbar = require(ReplicatedStorage.Modules["User Interface"].Topbar)
-                local entry = topbar.Objects and topbar.Objects[held]
-                if entry and entry.Currency == "Canes" and entry.Object then
-                    local value = entry.Object:GetAttribute("New")
-                    if type(value) == "number" and value >= 0 and value < math.huge then return value end
-                end
-                return nil
-            end
-            if i == 5 or not press(swap) then break end
-            task.wait(0.6)
-        end
+        return nil
     end
 
     local function ensureGoldPotion(player, marketCanes)
