@@ -1,4 +1,4 @@
-    repeat task.wait(1) until game:IsLoaded()
+    repeat task.wait(3) until game:IsLoaded()
     local configEnv = type(getgenv) == "function" and getgenv() or _G
 
     configEnv.TCFG = {
